@@ -1,0 +1,143 @@
+#import <Foundation/Foundation.h>
+#import <MetalFX/MetalFX.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <unistd.h>
+#include <poll.h>
+#include <string>
+#include <cstdlib>
+bool showFPS();
+void setShowFPS(bool);
+bool frameGenerationEnabled();
+NSString *generationStatus();
+void configureGeneration(bool);
+bool reconstructionEnabled();
+void setReconstruction(bool);
+void setMedium(bool);
+bool reflectionMedium();
+
+int menuFrameRate();
+NSString *panelInfo();
+bool requestFullHeight();
+bool fullHeightPending();
+void cancelFullHeight();
+void menuSetRate(int);
+void menuSync(bool);
+NSString *controlCheatStateJSON();
+bool controlSetAbilityPreference(NSString *,bool);
+bool controlSetRestrictedAreas(bool);
+bool controlSetFlightScale(NSString *,int);
+bool initializeMacCheats();
+bool macCheatsEnabled();
+bool setMacCheatsEnabled(bool);
+static void serveMenu(int client,const std::string& capability){
+    timeval timeout={1,0};setsockopt(client,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
+    int ignorePipe=1;setsockopt(client,SOL_SOCKET,SO_NOSIGPIPE,&ignorePipe,sizeof(ignorePipe));
+    std::string request;char bytes[1024];
+    while(request.size()<8192 && request.find("\r\n\r\n")==std::string::npos){
+        auto n=recv(client,bytes,sizeof(bytes),0);if(n<=0)return;request.append(bytes,n);
+    }
+    auto lineEnd=request.find("\r\n");if(lineEnd==std::string::npos)return;
+    auto line=request.substr(0,lineEnd);auto space=line.rfind(" HTTP/");if(space==std::string::npos)return;
+    auto route=line.substr(0,space);
+#ifdef CONTROL_STORE_BUILD
+    if(route=="POST /"+capability+"/gameplay/on" || route=="POST /"+capability+"/gameplay/off"){
+        extern void reportStoreHud(bool);
+        reportStoreHud(route.back()=='n');
+        static const char reply[]="HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        send(client,reply,sizeof(reply)-1,0);
+        return;
+    }
+#endif
+    initializeMacCheats();
+    auto device=MTLCreateSystemDefaultDevice();
+    bool fgSupported=[MTLFXFrameInterpolatorDescriptor supportsDevice:device];
+    bool rrSupported=[MTLFXTemporalDenoisedScalerDescriptor supportsDevice:device];
+    bool match=route=="GET /"+capability+"/state";
+    const std::string prefix="POST /"+capability+"/rate/";
+    if(route.rfind(prefix,0)==0){
+        auto digits=route.substr(prefix.size());
+        if(digits.size()>=2 && digits.size()<=3 && digits.find_first_not_of("0123456789")==std::string::npos){
+            int fps=std::stoi(digits);if(fps>=30 && fps<=120){menuSetRate(fps);match=true;}
+        }
+    }
+    for(bool on:{false,true}){
+        std::string suffix=on?"/on":"/off";
+        if(route=="POST /"+capability+"/fps"+suffix){setShowFPS(on);match=true;}
+        if(route=="POST /"+capability+"/sync"+suffix){menuSync(on);match=true;}
+        if(route=="POST /"+capability+"/medium"+suffix){setMedium(on);match=true;}
+        if(fgSupported && route=="POST /"+capability+"/fg"+suffix){
+            configureGeneration(on);[NSUserDefaults.standardUserDefaults setBool:on forKey:@"ControlMetalFXFrameGeneration"];match=true;
+        }
+        if(rrSupported && route=="POST /"+capability+"/rr"+suffix){setReconstruction(on);match=true;}
+    }
+    if(route=="POST /"+capability+"/height/on")match=requestFullHeight();
+    if(route=="POST /"+capability+"/height/off"){cancelFullHeight();match=true;}
+    bool cheats = route == "GET /"+capability+"/cheats/state";
+    if(route=="POST /"+capability+"/cheats/enabled/on")match=setMacCheatsEnabled(true);
+    if(route=="POST /"+capability+"/cheats/enabled/off")match=setMacCheatsEnabled(false);
+    if(macCheatsEnabled()){
+    for (NSString *ability in @[@"melee",@"launch",@"evade",@"shield",@"seize",@"levitate",@"ground_slam",@"grip",@"shatter",@"spin",@"pierce",@"charge",@"surge"]) {
+        std::string path = "POST /"+capability+"/cheats/"+ability.UTF8String;
+        if (route == path+"/on" || route == path+"/off") {
+            match = controlSetAbilityPreference(ability,route == path+"/on");
+        }
+    }
+    if (route == "POST /"+capability+"/cheats/restricted_areas/on") match = controlSetRestrictedAreas(true);
+    if (route == "POST /"+capability+"/cheats/restricted_areas/off") match = controlSetRestrictedAreas(false);
+    for (NSString *axis in @[@"height", @"duration"]) {
+        std::string prefix = "POST /"+capability+"/cheats/flight/"+axis.UTF8String+"/";
+        if (route.rfind(prefix,0) != 0) continue;
+        auto digits = route.substr(prefix.size());
+        if (digits.size() == 3 && digits.find_first_not_of("0123456789") == std::string::npos)
+            match = controlSetFlightScale(axis,std::stoi(digits));
+    }
+    }
+    if(!match && !cheats)return;
+    NSString *json=[NSString stringWithFormat:@"{\"fpsSupported\":true,\"fps\":%d,\"heightPending\":%d,\"panel\":%@,\"rate\":%d,\"mediumSupported\":true,\"medium\":%d,\"fg\":%d,\"rr\":%d,\"fgSupported\":%d,\"rrSupported\":%d,\"fgStatus\":\"%@\"}",showFPS(),fullHeightPending(),panelInfo(),menuFrameRate(),reflectionMedium(),frameGenerationEnabled(),reconstructionEnabled(),fgSupported,rrSupported,generationStatus()];
+    if(cheats || route.rfind("POST /"+capability+"/cheats/",0)==0) json=controlCheatStateJSON();
+    if(route.rfind("POST",0)==0)NSLog(@"[ControlMetalFX] in-game menu %@",json);
+    std::string body=json.UTF8String;
+    std::string response="HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\nContent-Length: "+std::to_string(body.size())+"\r\n\r\n"+body;
+    size_t written=0;while(written<response.size()){auto n=send(client,response.data()+written,response.size()-written,0);if(n<=0)break;written+=n;}
+}
+void startMenuBridge(){
+    const char *fd=getenv("CONTROL_METALFX_MENU_FD"), *token=getenv("CONTROL_METALFX_MENU_TOKEN");
+    int server=-1;
+    std::string capability;
+    if(fd && token && strlen(token)==48){
+        server=atoi(fd);
+        capability=token;
+    }else{
+        NSURL *settings=[NSBundle.mainBundle URLForResource:@"ControlMetalFXMenu" withExtension:@"plist"];
+        if(!settings)return;
+        NSDictionary *config=[NSDictionary dictionaryWithContentsOfURL:settings];
+        NSString *key=config[@"token"];
+        NSInteger port=[config[@"port"] integerValue];
+        if(![key isKindOfClass:NSString.class] || key.length!=48 || port<1024 || port>65535)return;
+        sockaddr_in local{};
+        local.sin_len=sizeof(local);local.sin_family=AF_INET;
+        local.sin_addr.s_addr=htonl(INADDR_LOOPBACK);local.sin_port=htons(port);
+        server=socket(AF_INET,SOCK_STREAM,0);
+        if(server<0)return;
+        int reuseAddress=1;
+        setsockopt(server,SOL_SOCKET,SO_REUSEADDR,&reuseAddress,sizeof(reuseAddress));
+        if(bind(server,(sockaddr*)&local,sizeof(local)) || listen(server,8)){
+            NSLog(@"[ControlMetalFX] Settings channel unavailable on port %ld",(long)port);
+            close(server);return;
+        }
+        capability=key.UTF8String;
+    }
+    sockaddr_in addr{};socklen_t size=sizeof(addr);
+    if(server<3 || getsockname(server,(sockaddr*)&addr,&size) || addr.sin_family!=AF_INET || addr.sin_addr.s_addr!=htonl(INADDR_LOOPBACK))return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+        bool initialized=false;
+        for(;;){
+            if(!initialized){
+                @autoreleasepool { initialized=initializeMacCheats(); }
+                if(!initialized){pollfd socketReady{server,POLLIN,0};if(poll(&socketReady,1,1000)<=0)continue;}
+            }
+            int client=accept(server,nullptr,nullptr);if(client<0){if(errno==EINTR)continue;break;}
+            @autoreleasepool{serveMenu(client,capability);}close(client);}
+    });
+}

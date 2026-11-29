@@ -1,0 +1,440 @@
+#import "scaler_depth.h"
+#import <AppKit/AppKit.h>
+#import <MetalFX/MetalFX.h>
+#import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
+#include <cmath>
+#include <chrono>
+#include <thread>
+bool readProjection(simd_double4x4 *);
+
+NSArray<id<MTLComputePipelineState>> *makeHudPipelines(id<MTLDevice>);
+
+@interface ControlInterpolationState : NSObject
+@property(nonatomic,strong) id<MTLFXFrameInterpolator> effect;
+@property(nonatomic,strong) id<MTLTexture> output;
+@property(nonatomic,strong) id<MTLTexture> depth;
+@property(nonatomic,strong) id<MTLTexture> motion;
+@property(nonatomic,strong) id<MTLFXTemporalScaler> scaler;
+@property(nonatomic) simd_double4x4 projection;
+@property(nonatomic,strong) NSArray<id<MTLComputePipelineState>> *hudPipelines;
+@property(nonatomic,strong) id<MTLTexture> sceneForInterpolation;
+@property(nonatomic,strong) id<MTLTexture> hudCoverage;
+@property(nonatomic) BOOL resetCoverage;
+@property(nonatomic) BOOL ready;
+@property(nonatomic) double previousTime;
+@property(nonatomic) NSUInteger frames;
+@end
+@implementation ControlInterpolationState
+@end
+
+#include <mutex>
+#import <QuartzCore/CAMetalLayer.h>
+id<MTLTexture> resolvedHud();
+static ControlInterpolationState *state;
+static std::recursive_mutex lock;
+#include <atomic>
+static std::atomic<bool> generation{false};
+static std::mutex statsLock;
+static double sampleStart,lastSample;
+static unsigned pairs,attempts,reportedPairs,reportedAttempts;
+static std::atomic<unsigned> epoch{0};
+// AppKit owns presentation until the game window has completed its transition.
+static std::atomic<bool> windowSettled{false};
+static std::atomic<double> lastGameplayEncode{0};
+static std::atomic<double> lastScalerEncode{0};
+static std::atomic<bool> hasCamera{false},hasMotionDepth{false};
+bool controlHudLoaded();
+void invalidateGameplayPresentation(){
+    lastGameplayEncode.store(0);
+    epoch.fetch_add(1);
+}
+static bool gameplayPresentation(){
+    return controlHudLoaded() && windowSettled.load() && CACurrentMediaTime()-lastGameplayEncode.load()<.20;
+}
+bool controlWindowSettled(){return windowSettled.load();}
+static void watchGameWindow(){
+    dispatch_async(dispatch_get_main_queue(), ^{
+        __block bool transitioning=false;
+        __block unsigned revision=0;
+        auto changed=^(NSNotification *note){
+            NSWindow *window=[note.object isKindOfClass:NSWindow.class] ? note.object : nil;
+            if(window && ![window isKindOfClass:NSClassFromString(@"Window")])return;
+            NSString *name=note.name;
+            if([name isEqual:NSWindowWillEnterFullScreenNotification] || [name isEqual:NSWindowWillExitFullScreenNotification])transitioning=true;
+            if([name isEqual:NSWindowDidEnterFullScreenNotification] || [name isEqual:NSWindowDidExitFullScreenNotification])transitioning=false;
+            unsigned ticket=++revision;
+            windowSettled.store(false);
+            lastGameplayEncode.store(0);
+            epoch.fetch_add(1);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                if(ticket!=revision || transitioning)return;
+                NSWindow *w=NSApp.keyWindow;
+                windowSettled.store(NSApp.active && [w isKindOfClass:NSClassFromString(@"Window")] &&
+                                    (w.occlusionState & NSWindowOcclusionStateVisible));
+            });
+        };
+        for(NSString *name in @[NSApplicationDidBecomeActiveNotification,NSApplicationDidResignActiveNotification,
+                NSWindowDidBecomeKeyNotification,NSWindowDidResignKeyNotification,NSWindowDidChangeOcclusionStateNotification,
+                NSWindowWillEnterFullScreenNotification,NSWindowDidEnterFullScreenNotification,
+                NSWindowWillExitFullScreenNotification,NSWindowDidExitFullScreenNotification,NSWindowDidChangeScreenNotification])
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:changed];
+        [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification
+            object:nil queue:NSOperationQueue.mainQueue usingBlock:changed];
+        changed(nil);
+    });
+}
+static void countPair(unsigned session,bool bothShown){
+    std::lock_guard<std::mutex> hold(statsLock);
+    if(session!=epoch.load())return;
+    double now=CACurrentMediaTime();
+    if(now-sampleStart>=1.0){
+        reportedPairs=pairs;reportedAttempts=attempts;
+        pairs=attempts=0;sampleStart=now;
+    }
+    lastSample=now;attempts++;pairs+=bothShown;
+}
+static NSString *generationDescription(bool compact){
+    std::lock_guard<std::mutex> hold(statsLock);
+    if(!generation.load())return @"Off";
+    if(CACurrentMediaTime()-lastSample>2.0){
+        if(!windowSettled.load()) return compact ? @"Standby" : @"On — waiting for the game window";
+        if(CACurrentMediaTime()-lastScalerEncode.load()>1.0) return compact ? @"Standby" : @"On — waiting for scene rendering";
+        if(!controlHudLoaded()) return compact ? @"No HUD" : @"On — gameplay HUD not detected";
+        if(!hasCamera.load() || !hasMotionDepth.load()) return compact ? @"No inputs" : @"On — missing interpolation inputs";
+        return compact ? @"No pairs" : @"On — no generated frame pairs presented";
+    }
+    if(!reportedAttempts)return compact ? @"Checking" : @"On — checking display";
+    if(!reportedPairs)return compact ? @"Render only" : @"On — rendered frames only";
+    if(reportedPairs*100<reportedAttempts*95)return compact ? @"Intermittent" : @"On — intermittent";
+    return compact ? @"Active" : @"On — active";
+}
+NSString *generationStatus(){ return generationDescription(false); }
+NSString *hudGenerationStatus(){ return generationDescription(true); }
+bool frameGenerationEnabled(){return generation.load();}
+void configureGeneration(bool on){
+    std::lock_guard<std::recursive_mutex> hold(lock);
+    if(generation.exchange(on)==on)return;
+    epoch.fetch_add(1);
+    std::lock_guard<std::mutex> guard(statsLock);
+    sampleStart=lastSample=0;pairs=attempts=reportedPairs=reportedAttempts=0;
+    if(!on)state=nil;
+}
+void observeFPS(id<CAMetalDrawable>);
+void loadFPSPreference();
+static IMP acquireDrawable;
+id<CAMetalDrawable> renderSurface(CAMetalLayer *);
+id<CAMetalDrawable> resolveRenderSurface(id<CAMetalDrawable>,id<MTLCommandBuffer>);
+id<CAMetalDrawable> physicalSurface(CAMetalLayer *layer){id<CAMetalDrawable> d=((id(*)(id,SEL))acquireDrawable)(layer,@selector(nextDrawable));observeFPS(d);return d;}
+static char managedLayer;
+static id<MTLTexture> copyTarget(id<MTLTexture> source, MTLTextureUsage usage){
+    auto descriptor=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:source.pixelFormat width:source.width height:source.height mipmapped:NO];
+    descriptor.storageMode=MTLStorageModePrivate;
+    descriptor.usage=usage;
+    return [source.device newTextureWithDescriptor:descriptor];
+}
+static void copy(id<MTLBlitCommandEncoder> enc,id<MTLTexture> src,id<MTLTexture> dst){
+    [enc copyFromTexture:src sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)
+               sourceSize:MTLSizeMake(src.width,src.height,1) toTexture:dst destinationSlice:0
+          destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];
+}
+// Compare both HDR outputs before either is presented. This catches exposure
+// jumps and invalid pixels even when the compositor drops a bad frame.
+static void measurePair(id<MTLCommandBuffer> cb,id<MTLTexture> real,id<MTLTexture> generated,id<MTLTexture> mask){
+    if(real.pixelFormat!=MTLPixelFormatRGBA16Float)return;
+    const NSUInteger w=real.width,h=real.height,row=(w*8+255)&~255ul;
+    auto a=[cb.device newBufferWithLength:h*row options:MTLResourceStorageModeShared];
+    auto b=[cb.device newBufferWithLength:h*row options:MTLResourceStorageModeShared];
+    if(!a || !b)return;
+    auto enc=[cb blitCommandEncoder];
+    auto snapshot=^(id<MTLTexture> t,id<MTLBuffer> buf){
+        [enc copyFromTexture:t sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)
+               sourceSize:MTLSizeMake(w,h,1) toBuffer:buf destinationOffset:0
+               destinationBytesPerRow:row destinationBytesPerImage:h*row];
+    };
+    snapshot(real,a);snapshot(generated,b);
+    NSUInteger stride=(w+255)&~255ul;
+    auto alpha=mask ? [cb.device newBufferWithLength:stride*h options:MTLResourceStorageModeShared] : nil;
+    if(alpha)[enc copyFromTexture:mask sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0) sourceSize:MTLSizeMake(w,h,1) toBuffer:alpha destinationOffset:0 destinationBytesPerRow:stride destinationBytesPerImage:stride*h];
+    [enc endEncoding];
+    [cb addCompletedHandler:^(id<MTLCommandBuffer> done){
+        if(done.status!=MTLCommandBufferStatusCompleted){NSLog(@"[ControlMetalFX] pair capture failed %@",done.error);return;}
+        if(alpha){
+            NSUInteger covered=0,mismatch=0;
+            for(NSUInteger y=0;y<h;y++){
+                auto hud=(const uint8_t*)alpha.contents+y*stride;
+                auto ar=(const uint64_t*)((char*)a.contents+y*row);
+                auto br=(const uint64_t*)((char*)b.contents+y*row);
+                for(NSUInteger x=0;x<w;x++)if(hud[x]){
+                    covered++;
+                    if(ar[x]!=br[x])mismatch++;
+                }
+            }
+            NSLog(@"[ControlMetalFX] HUD coverage %lu/%lu; unequal rendered/generated %lu",covered,w*h,mismatch);
+        }
+        double actual=0,interp=0,absolute=0;NSUInteger samples=0,invalid=0;
+        for(NSUInteger y=8;y<h;y+=16){
+            auto ar=(const __fp16*)((char*)a.contents+y*row);
+            auto br=(const __fp16*)((char*)b.contents+y*row);
+            for(NSUInteger x=8;x<w;x+=16){
+                double ay=.2126*ar[4*x]+.7152*ar[4*x+1]+.0722*ar[4*x+2];
+                double by=.2126*br[4*x]+.7152*br[4*x+1]+.0722*br[4*x+2];
+                if(!isfinite(ay)||!isfinite(by)){invalid++;continue;}
+                actual+=ay;interp+=by;absolute+=fabs(ay-by);samples++;
+            }
+        }
+        NSLog(@"[ControlMetalFX] HDR pair means real=%.5f generated=%.5f meanAbs=%.5f invalid=%lu",actual/fmax(1,samples),interp/fmax(1,samples),absolute/fmax(1,samples),(unsigned long)invalid);
+    }];
+}
+bool isEngineSurface(id);
+void notifyEngineSurface(id,id<MTLDrawable>);
+// The game submits complete images. A serial presenter owns the display layer
+// and recycles a surface as soon as each individual presentation is confirmed.
+int syncTarget();
+static bool enqueuePair(id<MTLCommandBuffer> cb,id<CAMetalDrawable> engine,id<MTLTexture> interpolation,double interval,double framePeriod,NSUInteger n){
+    static dispatch_queue_t presenter=dispatch_queue_create("Control MetalFX display",DISPATCH_QUEUE_SERIAL);
+    static dispatch_semaphore_t slots=dispatch_semaphore_create(2);
+    if(dispatch_semaphore_wait(slots,dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC)))return false;
+    auto generated=renderSurface(engine.layer);
+    if(!generated || generated.texture.width!=interpolation.width || generated.texture.height!=interpolation.height || generated.texture.pixelFormat!=interpolation.pixelFormat){dispatch_semaphore_signal(slots);return false;}
+    auto enc=[cb blitCommandEncoder];copy(enc,interpolation,generated.texture);[enc endEncoding];
+    auto ready=dispatch_semaphore_create(0);
+    [cb addCompletedHandler:^(id<MTLCommandBuffer> done){dispatch_semaphore_signal(ready);}];
+    const unsigned session=epoch.load();
+    dispatch_async(presenter,^{
+        @autoreleasepool{
+            if(dispatch_semaphore_wait(ready,dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC)) || cb.status!=MTLCommandBufferStatusCompleted){countPair(session,false);dispatch_semaphore_signal(slots);return;}
+            static id<MTLCommandQueue> queue;
+            if(!queue || queue.device!=cb.device)queue=[cb.device newCommandQueue];
+            if(session!=epoch.load()){dispatch_semaphore_signal(slots);return;}
+            bool both=true;
+            // An uncapped game can request immediate presentation on a synchronized layer.
+            // Only an unsynchronized display layer needs our CPU-side spacing.
+            const bool synchronized=engine.layer.displaySyncEnabled;
+            const bool independentlyPaced=!synchronized;
+            const double minimum=synchronized ? fmax(interval,.001) : interval;
+            if(getenv("CONTROL_METALFX_PACING") && (n==100 || n==600))
+                NSLog(@"[ControlMetalFX] pacing sample %lu sync=%d requested=%.5f independent=%d",n,synchronized,interval,independentlyPaced);
+            const auto secondDeadline=std::chrono::steady_clock::now()+std::chrono::duration<double>(fmin(.035,fmax(.002,framePeriod*.5)));
+
+            // Assign display deadlines on this serial queue. A late render starts a
+            // fresh interval instead of trying to catch up with a burst of frames.
+            static double lastDeadline=0;
+            const int cap=synchronized?syncTarget():0;
+            auto visible=dispatch_group_create();
+            __block double generatedTime=0, renderedTime=0;
+            for(unsigned i=0;i<2;i++){
+                if(i && independentlyPaced){
+                    // Immediate presents can supersede one another even after the GPU copies finish.
+                    dispatch_group_wait(visible,dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC));
+                    std::this_thread::sleep_until(secondDeadline);
+                }
+                if(session!=epoch.load() || !gameplayPresentation()){both=false;break;}
+                auto texture=i?engine.texture:generated.texture;
+                auto surface=physicalSurface(engine.layer);
+                if(!surface || texture.width!=surface.texture.width || texture.height!=surface.texture.height || texture.pixelFormat!=surface.texture.pixelFormat){both=false;continue;}
+                auto copyCB=[queue commandBuffer];auto blit=[copyCB blitCommandEncoder];copy(blit,texture,surface.texture);[blit endEncoding];
+                dispatch_group_enter(visible);
+                [surface addPresentedHandler:^(id<MTLDrawable> drawable){
+                    const double t=drawable.presentedTime;
+                    if(i)renderedTime=t;else generatedTime=t;
+                    if(i)notifyEngineSurface(engine,drawable);
+                    if(getenv("CONTROL_METALFX_PACING"))NSLog(@"[ControlMetalFX] %@ %lu shown %.6f",i?@"rendered":@"generated",n,t);
+                    dispatch_group_leave(visible);
+                }];
+                double deadline=0;
+                if(cap>0){deadline=std::max(CACurrentMediaTime(),std::min(lastDeadline,CACurrentMediaTime()+1.0/cap)+1.0/cap);lastDeadline=deadline;}
+                else lastDeadline=0;
+                [copyCB addScheduledHandler:^(id<MTLCommandBuffer> scheduled){if(deadline>0)[surface presentAtTime:deadline];else if(minimum>0)[surface presentAfterMinimumDuration:minimum];else [surface present];}];[copyCB commit];
+            }
+            if(cap>0){
+                // Return the slot only after presentation, but let the next pair
+                // enter the GPU queue before this pair leaves the display.
+                dispatch_group_notify(visible,dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE,0),^{
+                    countPair(session,both && renderedTime>generatedTime && generatedTime>0);
+                    dispatch_semaphore_signal(slots);
+                });
+                return;
+            }
+            if(dispatch_group_wait(visible,dispatch_time(DISPATCH_TIME_NOW,250*NSEC_PER_MSEC)) || !(renderedTime>generatedTime && generatedTime>0))both=false;
+            countPair(session,both);dispatch_semaphore_signal(slots);
+        }
+    });
+    return true;
+}
+static bool presentPair(id<MTLCommandBuffer> cb,id<CAMetalDrawable> original,double duration){
+    std::lock_guard<std::recursive_mutex> hold(lock);
+    if(!gameplayPresentation() || !frameGenerationEnabled() || !state.ready || ![original conformsToProtocol:@protocol(CAMetalDrawable)])return false;
+    state.ready=NO;
+    auto c=original.texture, d=state.depth,m=state.motion;
+    auto scaler=state.scaler;
+    if(c.width!=scaler.outputWidth || c.height!=scaler.outputHeight || c.device!=scaler.outputTexture.device)return false;
+    if(c.framebufferOnly){
+        // Only change the layer identified by a gameplay encode and presentation.
+        original.layer.framebufferOnly=NO;
+        return false;
+    }
+    auto hud=resolvedHud();
+    if(hud.width!=c.width || hud.height!=c.height)hud=nil;
+    if(!state.effect){
+        auto desc=[MTLFXFrameInterpolatorDescriptor new];
+        desc.inputWidth=scaler.inputWidth;desc.inputHeight=scaler.inputHeight;
+        desc.outputWidth=c.width;desc.outputHeight=c.height;
+        desc.colorTextureFormat=c.pixelFormat;desc.outputTextureFormat=c.pixelFormat;
+        desc.depthTextureFormat=d.pixelFormat;desc.motionTextureFormat=m.pixelFormat;
+        desc.uiTextureFormat=MTLPixelFormatInvalid;
+        desc.requiresPrevColorTexture=NO;
+        state.effect=[desc newFrameInterpolatorWithDevice:cb.device];
+        if(!state.effect)return false;
+        state.output=copyTarget(c,state.effect.outputTextureUsage|MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite);
+        NSLog(@"[ControlMetalFX] present color=%lu HUD=%lu",(unsigned long)c.pixelFormat,(unsigned long)hud.pixelFormat);
+    }
+    auto fg=state.effect;
+    if(!state.output || fg.colorTextureFormat!=c.pixelFormat)return false;
+    auto p=state.projection;
+    double z0=-p.columns[3].z/p.columns[2].z;
+    double z1=(p.columns[3].w-p.columns[3].z)/(p.columns[2].z-p.columns[2].w);
+    double near=fmin(fabs(z0),fabs(z1)), far=fmax(fabs(z0),fabs(z1));
+    if(!isfinite(near)||!isfinite(far)||near<=0||far<=near)return false;
+    double now=CACurrentMediaTime(),delta=now-state.previousTime;
+    fg.shouldResetHistory=!state.frames || scaler.reset || delta>.25;
+    fg.deltaTime=state.frames?fmin(delta,.25):1./60.;
+    fg.nearPlane=near;fg.farPlane=far;fg.fieldOfView=2*atan(1/fabs(p.columns[1].y))*180/M_PI;
+    fg.aspectRatio=fabs(p.columns[1].y/p.columns[0].x);
+    fg.motionVectorScaleX=scaler.motionVectorScaleX;fg.motionVectorScaleY=scaler.motionVectorScaleY;
+    fg.jitterOffsetX=scaler.jitterOffsetX;fg.jitterOffsetY=scaler.jitterOffsetY;
+    fg.depthReversed=controlDepthReversed(scaler);fg.contentWidth=scaler.inputContentWidth;fg.contentHeight=scaler.inputContentHeight;
+    if(hud && !state.hudPipelines){
+        state.hudPipelines=makeHudPipelines(cb.device);
+        state.sceneForInterpolation=copyTarget(c,fg.colorTextureUsage|MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite);
+    }
+    if(hud){
+        if(!state.hudPipelines || !state.sceneForInterpolation)return false;
+        auto enc=[cb computeCommandEncoder];
+        enc.label=@"Control exclude HUD before interpolation";
+        [enc setComputePipelineState:state.hudPipelines[0]];
+        [enc setTexture:hud atIndex:0];[enc setTexture:c atIndex:1];[enc setTexture:state.sceneForInterpolation atIndex:2];
+        [enc dispatchThreads:MTLSizeMake(c.width,c.height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
+        [enc endEncoding];
+    }
+    fg.colorTexture=hud ? state.sceneForInterpolation : c;fg.depthTexture=d;fg.motionTexture=m;fg.outputTexture=state.output;
+    fg.uiTexture=nil;fg.uiTextureComposited=NO;
+    [fg encodeToCommandBuffer:cb];
+    state.previousTime=now;
+    state.frames++;
+    if(fg.shouldResetHistory || !hud)state.resetCoverage=YES;
+    if(fg.shouldResetHistory)return false;
+    if(hud){
+        if(!state.hudCoverage){
+            auto desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:c.width height:c.height mipmapped:NO];
+            desc.usage=MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite;
+            desc.storageMode=MTLStorageModePrivate;
+            state.hudCoverage=[cb.device newTextureWithDescriptor:desc];
+            state.resetCoverage=YES;
+        }
+        if(!state.hudPipelines || !state.hudCoverage)return false;
+        auto enc=[cb computeCommandEncoder];
+        enc.label=@"Control HUD resolve";
+        [enc setComputePipelineState:state.hudPipelines[1]];
+        [enc setTexture:hud atIndex:0];[enc setTexture:c atIndex:1];
+        [enc setTexture:state.output atIndex:2];[enc setTexture:state.hudCoverage atIndex:3];
+        bool reset=state.resetCoverage;
+        [enc setBytes:&reset length:sizeof(reset) atIndex:0];
+        [enc dispatchThreads:MTLSizeMake(c.width,c.height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
+        [enc endEncoding];
+        state.resetCoverage=NO;
+    }
+    if(getenv("CONTROL_METALFX_MEASURE") && (state.frames==15 || state.frames==60 || state.frames==120))
+        measurePair(cb,c,state.output,hud ? state.hudCoverage : nil);
+    static bool offscreen=getenv("CONTROL_METALFX_COMPARE_ONLY")!=nullptr;
+    if(offscreen)return false;
+    if(!objc_getAssociatedObject(original.layer,&managedLayer)){
+        original.layer.maximumDrawableCount=3;
+        objc_setAssociatedObject(original.layer,&managedLayer,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSLog(@"[ControlMetalFX] engine back buffers separated; %lu display surfaces",(unsigned long)original.layer.maximumDrawableCount);
+    }
+    if(isEngineSurface(original)){
+        if(enqueuePair(cb,original,state.output,duration>0 ? duration*.5 : 0,delta,state.frames))return true;
+        countPair(epoch.load(),false);
+        if(getenv("CONTROL_METALFX_PACING")){
+            const auto n=state.frames;
+            [original addPresentedHandler:^(id<MTLDrawable> dr){NSLog(@"[ControlMetalFX] fallback %lu shown %.6f",n,dr.presentedTime);}];
+        }
+    }
+    return false;
+
+}
+static void measureNative(id<MTLDrawable> d){
+    if(d && !frameGenerationEnabled() && getenv("CONTROL_METALFX_PACING"))
+        [d addPresentedHandler:^(id<MTLDrawable> shown){NSLog(@"[ControlMetalFX] native shown %.6f",shown.presentedTime);}];
+}
+static void installPresent(Class cls){
+    static std::once_flag once;
+    std::call_once(once,[&]{
+        SEL simple=@selector(presentDrawable:), timed=@selector(presentDrawable:afterMinimumDuration:);
+        Method a=class_getInstanceMethod(cls,simple),b=class_getInstanceMethod(cls,timed);
+        IMP origA=method_getImplementation(a), origB=method_getImplementation(b);
+        auto put=[&](SEL sel,Method m,IMP imp){
+            if(!class_addMethod(cls,sel,imp,method_getTypeEncoding(m)))method_setImplementation(m,imp);
+        };
+        SEL at=@selector(presentDrawable:atTime:);
+        Method c=class_getInstanceMethod(cls,at);IMP origC=method_getImplementation(c);
+        put(simple,a,imp_implementationWithBlock(^(id cb,id dr){
+            if(presentPair(cb,dr,0))return;
+            dr=resolveRenderSurface(dr,cb);measureNative(dr);
+            if(dr)((void(*)(id,SEL,id))origA)(cb,simple,dr);
+        }));
+        put(timed,b,imp_implementationWithBlock(^(id cb,id dr,double t){
+            if(presentPair(cb,dr,t))return;
+            dr=resolveRenderSurface(dr,cb);measureNative(dr);
+            if(dr)((void(*)(id,SEL,id,double))origB)(cb,timed,dr,t);
+        }));
+        put(at,c,imp_implementationWithBlock(^(id cb,id dr,double t){dr=resolveRenderSurface(dr,cb);measureNative(dr);if(dr)((void(*)(id,SEL,id,double))origC)(cb,at,dr,t);}));
+    });
+}
+void installPresentationLayer(){
+    loadFPSPreference();
+    watchGameWindow();
+    generation.store(getenv("CONTROL_METALFX_TEST_INTERPOLATION")!=nullptr || [[NSUserDefaults standardUserDefaults] boolForKey:@"ControlMetalFXFrameGeneration"]);
+    auto m=class_getInstanceMethod(CAMetalLayer.class,@selector(nextDrawable));
+    acquireDrawable=method_getImplementation(m);
+    method_setImplementation(m,imp_implementationWithBlock(^id(CAMetalLayer *layer){
+        if(gameplayPresentation() && frameGenerationEnabled() && objc_getAssociatedObject(layer,&managedLayer)){
+            auto surface=renderSurface(layer);if(surface)return surface;
+        }
+        return physicalSurface(layer);
+    }));
+}
+void trialInterpolation(id<MTLFXTemporalScaler> scaler,id<MTLCommandBuffer> cb){
+    if(!frameGenerationEnabled())return;
+    lastScalerEncode.store(CACurrentMediaTime());
+    if(!controlHudLoaded() || !windowSettled.load())return;
+    std::lock_guard<std::recursive_mutex> hold(lock);
+    simd_double4x4 projection;
+    bool camera=readProjection(&projection);
+    hasCamera.store(camera);
+    if(!camera)return;
+    auto d=scaler.depthTexture,m=scaler.motionTexture;
+    hasMotionDepth.store(d && m);
+    if(!d || !m)return;
+    lastGameplayEncode.store(CACurrentMediaTime());
+    installPresent(object_getClass(cb));
+    static unsigned priorEpoch=0;
+    unsigned current=epoch.load();
+    if(priorEpoch!=current){state=nil;priorEpoch=current;}
+    if(state.scaler!=scaler){
+        state=[ControlInterpolationState new];
+        state.scaler=scaler;
+        state.depth=copyTarget(d,MTLTextureUsageShaderRead);
+        state.motion=copyTarget(m,MTLTextureUsageShaderRead);
+    }
+    if(!state.depth || !state.motion)return;
+    auto blit=[cb blitCommandEncoder];
+    if(scaler.fence)[blit waitForFence:scaler.fence];
+    copy(blit,d,state.depth);
+    copy(blit,m,state.motion);
+    if(scaler.fence)[blit updateFence:scaler.fence];
+    [blit endEncoding];
+    state.projection=projection;
+    state.ready=YES;
+}

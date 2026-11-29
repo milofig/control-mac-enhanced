@@ -1,0 +1,83 @@
+# Control Ultimate Edition: Mac Enhanced
+
+This mod adds MetalFX ray denoising and frame generation to the native Mac release of Control Ultimate Edition. Both are optional and live in the game’s Display menu. You launch the game from Steam as usual.
+
+## Dual-store preview
+
+Double-click **Control Mac Enhanced.command**. Pick Steam or Mac App Store with the arrow keys and press Return. If your copy is elsewhere, choose **Browse for Control**. Esc goes back.
+
+On Steam, choose **Enable mod**, then use Steam’s **Play** button. On the Mac App Store build (1.371, build 28), choose **Enable App Store graphics trial**, then **Launch enhanced** from this menu. **Launch original** opens the signed game normally. **Disable mod** removes the App Store add-on. The App Store trial uses a temporary resource overlay. Apple's game bundle and checkpoint storage stay in place.
+
+The feature table below describes the Steam edition. On the App Store preview, we verified the M5 MetalFX scaler and frame generation in gameplay. The HUD shows when generated frames reach the screen. Frame generation pauses while the game is paused and resumes in gameplay. The App Store preview also includes borrowed powers and weapon forms. We tested borrowing and removing powers and weapon forms together on the 14-inch Mac, including native autosave and the return to Grip after removing equipped Spin. The levitation sliders apply during gameplay. The restricted-area switch bypasses regular and scripted holstering. Forced holstering still applies. Cross-Mac checkpoint loading is pending.
+
+## What changes from the stock Mac release?
+
+| Feature | Stock Mac release | Mac Enhanced |
+| --- | --- | --- |
+| Reflection noise | Screen-space reflections can look grainy, and switching to ray-traced reflections can still leave visible noise. | **MetalFX Ray Denoising** filters ray-traced lighting during upscaling to give reflections a cleaner image. The game’s screen-space reflection algorithm is unchanged. |
+| RT reflection quality | A checkbox turns RT reflections on or off. | **Off / Medium / High**. High keeps the stock filter. Medium uses half as many reflection-filter passes with the same ray sample count. It reduces filtering work, with potentially more noise. |
+| Frame generation | Each gameplay frame on screen comes from the renderer. | **MetalFX Frame Generation** inserts an intermediate frame between rendered frames on supported GPUs. Camera movement can look smoother at the same underlying game frame rate. The mod handles the HUD separately so text and the reticle can stay sharp. |
+| VSync target | The menu offers preset frame rates. | Pick any whole number from **30 to 120 FPS** with VSync on. For example, you can target 45 FPS when 60 is out of reach. |
+| In-game HUD | The stock Display menu has no counter that includes MetalFX-generated frames. | **Enable In-Game HUD** shows displayed FPS, average presentation interval, output resolution, and frame generation status. Active means the display received both generated and rendered frames in order. |
+| Output resolution | You select from the game’s resolution list. | Choose the aspect ratio first, then a matching resolution. Options include 4:3, 16:10, 16:9, 21:9, 32:9 and the display’s native ratio. |
+| MacBook fullscreen | The usual fullscreen area ends below the camera. | **Native (Full Height)** also uses the pixels beside the camera. Standard fullscreen remains available. |
+| MetalFX status | The game chooses its temporal scaler internally. | A startup message identifies the active MetalFX path and GPU after the first successful upscale. You can see which path actually ran on your Mac. |
+| Powers and weapon forms | Jesse earns them through progression. | The optional **Cheats** tab lets you try them early, adjust levitation, or use powers in restricted areas. Borrowed inventory is excluded from the save. |
+
+## Try it
+
+You need the Steam Mac version of Control Ultimate Edition 1.34, an APFS game volume, and Xcode command-line tools with the macOS 27.2 SDK. I’ve tested on a 14-inch M5 Pro. The game checks your GPU for MetalFX support.
+
+1. Quit Control and extract the release ZIP.
+2. Double-click **Control Mac Enhanced.command** and choose **Steam → Enable mod**. It checks your installed files, compiles the mod on your Mac and keeps a local rollback copy.
+3. Open Control Ultimate Edition in Steam and click **Play**. Look under **Options → Display**.
+4. To go back to stock, quit Control, reopen the menu and choose **Steam → Disable mod and restore original**. Do this before a Steam update or file verification.
+
+The release contains source and scripts. All game assets come from your own installation.
+
+If an older Steam release is already enabled, restore the original with **Disable mod** before enabling this release. On the App Store build, **Enable App Store graphics trial** rebuilds the add-on. The HUD uses your previous FPS-counter preference.
+
+## Cheats
+
+I’d play through normally first. If you want to mess around with Jesse’s powers or try a weapon early, load your save and turn on **Options → Cheats → Enable Cheats Use**. You can also change how high Jesse levitates, how long she stays up, and whether she can use her powers in restricted areas.
+
+Your choices stick between sessions. Turn cheats off and the borrowed stuff goes away. Turn them back on and it remembers what you picked. Once you earn something in the story, its cheat grays out. The game keeps borrowed gear out of your save and saves story progress normally. I’d still back up your save before messing with progression.
+
+## Fullscreen on a MacBook
+
+Start with **Native** for the usual fullscreen area below the camera. **Native (Full Height)** also uses the pixels beside the camera and needs a restart. Move the pointer to the top edge to reveal the menu bar.
+
+## Check what gets changed
+
+From the extracted folder, run `shasum -a 256 -c SHA256SUMS` to check the files and `/usr/bin/python3 recipe.py preview` to see what the installer will touch. Keep the hidden rollback folder beside Game.app so Disable can put the original files back.
+
+If you use another Steam library, pass the path explicitly, for example `/usr/bin/python3 recipe.py install --app "/Volumes/Games/steamapps/common/Control/Game.app"`. Use the same path with `restore`.
+
+The installer changes four files and adds two. Paths are relative to Game.app.
+
+| File | Change |
+| --- | --- |
+| Contents/MacOS/Game | Adds the mod load command and version-checked inventory and levitation hooks, then signs locally |
+| Contents/MacOS/ControlMetalFX.dylib | Adds the native graphics library |
+| Contents/Resources/data_packfiles/ep100-000-generic-000.rmdp | Appends the revised graphics and Cheats menus to the archive |
+| Contents/Resources/data_packfiles/ep100-000-generic-000.bin | Redirects the original menu entry to the appended bytes |
+| Contents/Resources/ControlMetalFXMenu.plist | Stores the local port and random settings token |
+| Contents/_CodeSignature/CodeResources | Replaces the bundle's resource seal for the modified installation |
+
+The build uses the installed game on an APFS volume. During signing it creates a temporary directory tree with hard links to unchanged files and independent APFS clones of the files that will change. The rollback directory retains the original executable, menu index, menu archive and resource seal. The large archive shares disk blocks with its original. The logical lengths shown by file browsers can greatly exceed the additional allocated storage.
+
+## What runs
+
+The dylib runs inside the game process with its permissions. Renderer hooks can cause crashes or visual glitches. The graphics menu sends requests to a listener bound to 127.0.0.1 with a random per-installation token. The installer uses local files and the system codesign tool. The normal game continues to use Steam services and the player's regular saves. Restoring the bundle does not rewind saves or graphics preferences.
+
+The installed bundle carries an ad hoc signature and enables the hardened runtime with the original game's listed entitlements. Restoring reinstates Remedy's original signed bytes. SHA-256 checks protect the rollback from overwriting unexpected changes to its target files. If Steam updates the installation first, the restore operation can stop and retain the backup for inspection.
+
+## Build from source
+
+The build links to the installed Steam game’s ui.dylib, d3d.dylib and libsteam_api.dylib. For a nondefault Steam library, set CONTROL_GAME_LIBS to Game.app/Contents/MacOS within that installation.
+
+With the macOS SDK and clang installed, run `(cd source && bash build.sh)` for a standalone compile check. Review recipe.py, the native sources, and graphics_menu.js before running them. A local source build can have a different Mach-O UUID or signature from a distributed build.
+
+## Repeat the rollback check
+
+Run `/usr/bin/python3 verify_roundtrip.py` against a clean supported Steam installation. It installs into a temporary test bundle on the same volume, verifies the native library reference and hardened runtime flag, restores the files, checks the original code signature, compares SHA-256 hashes, and deletes the temporary test directory. This tests the installer and uninstaller. Gameplay compatibility requires a separate test on each supported macOS and GPU.
