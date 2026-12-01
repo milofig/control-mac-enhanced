@@ -210,7 +210,7 @@ static bool enqueuePair(id<MTLCommandBuffer> cb,id<CAMetalDrawable> engine,id<MT
             if(session!=epoch.load()){dispatch_semaphore_signal(slots);return;}
             bool both=true;
             // An uncapped game can request immediate presentation on a synchronized layer.
-            // Only an unsynchronized display layer needs our CPU-side spacing.
+            // Only an unsynchronized display layer needs CPU-side spacing.
             const bool synchronized=engine.layer.displaySyncEnabled;
             const bool independentlyPaced=!synchronized;
             const double minimum=synchronized ? fmax(interval,.001) : interval;

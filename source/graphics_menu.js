@@ -57,7 +57,7 @@
                 CONTROL_ASPECT_INFO: "Choose the shape of the output image. Native uses the usable display area. Native (Full Height) uses the camera area after restarting the game. Move the pointer to the top edge to show the menu bar.",
                 CONTROL_MFX_FG: "Frame Generation (MetalFX)",
                 CONTROL_MFX_FG_INFO: "Inserts interpolated frames between rendered gameplay frames. Pausing returns presentation to the game.",
-                CONTROL_MFX_REFLECTION_INFO: "We recommend No Smoothing with MetalFX upscaling. Choose 1×, 2× or 4× to add filter passes if reflections look grainy. More passes soften reflection detail.",
+                CONTROL_MFX_REFLECTION_INFO: "Start with No Smoothing with MetalFX upscaling. Choose 1×, 2× or 4× to add filter passes if reflections look grainy. More passes soften reflection detail.",
                 CONTROL_RATE_INFO: "Caps the frame rate when VSync is enabled. The game can run below this limit.",
                 CONTROL_OUTPUT_INFO: "Sets the output resolution within the selected aspect ratio.",
                 CONTROL_MFX_REFLECTION: "RT Reflection Smoothing",
@@ -304,7 +304,7 @@ function readCheatStates(page) {
     request.send();
 }
 var cheatPromptOpen = false;
-labels.CONTROL_CHEATS_FIRST = "We recommend playing Control normally first.";
+labels.CONTROL_CHEATS_FIRST = "For a first playthrough, consider leaving cheats off.";
 labels.CONTROL_CHEATS_SECOND = "Selected cheats stay active across play sessions until disabled.";
 labels.CONTROL_CHEATS_CONFIRM = "Borrowed powers and weapons are temporary. Story progress still saves normally. Enable cheats?";
 

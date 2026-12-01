@@ -1,6 +1,6 @@
 # Control Ultimate Edition: Mac Enhanced
 
-Mac Enhanced is a graphics and frame pacing mod for the native Steam and Mac App Store versions of Control Ultimate Edition. MetalFX V4 upscaling on supported Macs steadies grainy ray-traced reflections, and four smoothing settings let you choose how much reflected detail to keep. MetalFX frame generation makes camera movement smoother while keeping subtitles and the reticle separate from generated frames. On a variable-refresh display, including MacBook Pro’s built-in ProMotion screen, you can set a VSync cap anywhere from 30 to 120 FPS in single-frame steps. That makes 40 FPS an option when 60 is out of reach.
+Mac Enhanced is a graphics, frame pacing, and cheats-enabling mod for the native Steam and Mac App Store versions of Control Ultimate Edition. MetalFX V4 upscaling on supported Macs steadies grainy ray-traced reflections, and four smoothing settings let you choose how much reflected detail to keep. MetalFX frame generation makes camera movement smoother while keeping subtitles and the reticle separate from generated frames. On a variable-refresh display, including MacBook Pro’s built-in ProMotion screen, you can set a VSync cap anywhere from 30 to 120 FPS in single-frame steps. That makes 40 FPS an option when 60 is out of reach.
 
 ## Install on Steam or Mac App Store
 
@@ -8,7 +8,7 @@ Double-click **Install.command** in the mounted disk image. Pick Steam or Mac Ap
 
 On Steam, choose **Enable mod**, then use Steam’s **Play** button. On the Mac App Store build (1.371, build 28), choose **Enable mod**. It adds **Control Mac Enhanced Edition** to Applications, or to your personal Applications folder if the system folder is read-only. Open that app in Finder to play. **Play with mod** in the installer works too. **Play original game** opens the signed game normally. **Disable mod** removes the add-on and its Finder launcher. The App Store build uses a temporary resource overlay. Apple's game bundle and checkpoint storage stay in place.
 
-The feature table below describes the Steam edition. On the App Store build, we verified the M5 MetalFX scaler and frame generation in gameplay. The HUD shows when generated frames reach the screen. Frame generation pauses while the game is paused and resumes in gameplay. The App Store preview also includes borrowed powers and weapon forms. We tested borrowing and removing powers and weapon forms together on the 14-inch Mac, including native autosave and the return to Grip after removing equipped Spin. The levitation sliders apply during gameplay. To use powers and weapons in restricted gameplay areas, turn on **Enable powers and weapons in restricted areas** in the Cheats tab. Forced holstering still applies. Cross-Mac checkpoint loading is pending. Weapon borrowing was unavailable in our offline App Store trial.
+The feature table below describes the Steam edition. The M5 MetalFX scaler and frame generation both ran during App Store gameplay tests. The HUD shows when generated frames reach the screen. Frame generation pauses while the game is paused and resumes in gameplay. The App Store preview also includes borrowed powers and weapon forms. On the 14-inch Mac, native autosave worked with borrowed powers and weapon forms active. Removing Spin while it was equipped returned Jesse to Grip. The levitation sliders apply during gameplay. To use powers and weapons in restricted gameplay areas, turn on **Enable powers and weapons in restricted areas** in the Cheats tab. Forced holstering still applies. Cross-Mac checkpoint loading is pending. Weapon borrowing was unavailable in the offline App Store trial.
 
 ## What changes from the stock Mac release?
 
@@ -26,7 +26,7 @@ The feature table below describes the Steam edition. On the App Store build, we 
 
 ## Steam requirements and installation
 
-You need the Steam Mac version of Control Ultimate Edition 1.34, an APFS game volume, and Xcode command-line tools with the macOS 27.2 SDK. I’ve tested on a 14-inch M5 Pro. The game checks your GPU for MetalFX support.
+You need the Steam Mac version of Control Ultimate Edition 1.34, an APFS game volume, and Xcode command-line tools with the macOS 27.2 SDK. The test machine was a 14-inch MacBook Pro with an M5 Pro. The game checks your GPU for MetalFX support.
 
 1. Quit Control and open the release DMG.
 2. Double-click **Install.command** and choose **Steam → Enable mod**. It checks your installed files, compiles the mod on your Mac and keeps a local rollback copy.
@@ -39,9 +39,9 @@ If an older Steam release is already enabled, restore the original with **Disabl
 
 ## Cheats
 
-I’d play through normally first. If you want to mess around with Jesse’s powers or try a weapon early, load your save and turn on **Options → Cheats → Enable Cheats Use**. You can also change how high Jesse levitates, how long she stays up, and whether she can use her powers in restricted areas.
+For a first playthrough, consider leaving cheats off. If you want to mess around with Jesse’s powers or try a weapon early, load your save and turn on **Options → Cheats → Enable Cheats Use**. You can also change how high Jesse levitates, how long she stays up, and whether she can use her powers in restricted areas.
 
-Your choices stick between sessions. Turn cheats off and the borrowed stuff goes away. Turn them back on and it remembers what you picked. Once you earn something in the story, its cheat grays out. The game keeps borrowed gear out of your save and saves story progress normally. I’d still back up your save before messing with progression.
+Your choices stick between sessions. Turn cheats off and the borrowed stuff goes away. Turn them back on and it remembers what you picked. Once you earn something in the story, its cheat grays out. The game keeps borrowed gear out of your save and saves story progress normally. Back up your save before trying progression-related cheats.
 
 ## Fullscreen on a MacBook
 
