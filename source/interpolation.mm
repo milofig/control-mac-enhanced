@@ -1,3 +1,4 @@
+#include "frame_deadline.hpp"
 #import "scaler_depth.h"
 #import <AppKit/AppKit.h>
 #import <MetalFX/MetalFX.h>
@@ -368,6 +369,63 @@ static void measureNative(id<MTLDrawable> d){
     if(d && !frameGenerationEnabled() && getenv("CONTROL_METALFX_PACING"))
         [d addPresentedHandler:^(id<MTLDrawable> shown){NSLog(@"[ControlMetalFX] native shown %.6f",shown.presentedTime);}];
 }
+int scenePresentationRate();
+// Track the timeline on its drawable layer so a replacement layer starts fresh.
+@interface ControlFrameTimeline : NSObject {
+@public
+    int rate;
+    unsigned session;
+    double target;
+}
+@end
+@implementation ControlFrameTimeline
+@end
+static char timelineKey;
+static double scenePresentationTime(id<MTLDrawable> drawable){
+    if(![drawable conformsToProtocol:@protocol(CAMetalDrawable)])return 0;
+    auto surface=(id<CAMetalDrawable>)drawable;
+    CAMetalLayer *layer=surface.layer;
+    const int cap=layer.displaySyncEnabled ? scenePresentationRate() : 0;
+    if(cap<30 || cap>120){
+        objc_setAssociatedObject(layer,&timelineKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return 0;
+    }
+    // Only three timed drawables may await presentation across all game layers.
+    // A missing callback takes the native immediate path after a bounded wait.
+    static dispatch_semaphore_t slots=dispatch_semaphore_create(3);
+    const auto timeout=NSThread.isMainThread ? DISPATCH_TIME_NOW :
+        dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC/cap);
+    if(dispatch_semaphore_wait(slots,timeout))return -1;
+    const auto generation=epoch.load();
+    const double now=CACurrentMediaTime(),period=1.0/cap;
+    double target, wait;
+    @synchronized(layer){
+        ControlFrameTimeline *clock=objc_getAssociatedObject(layer,&timelineKey);
+        if(!clock){
+            clock=[ControlFrameTimeline new];
+            objc_setAssociatedObject(layer,&timelineKey,clock,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        const double previous=(clock->rate==cap && clock->session==generation) ? clock->target : 0;
+        wait=std::clamp(previous+period-now-2*period,0.0,period);
+        if(NSThread.isMainThread)wait=0;
+        target=frameDeadline(now+wait,previous,cap);
+        clock->rate=cap;
+        clock->session=generation;
+        clock->target=target;
+    }
+    // Some layers recycle superseded drawables immediately. Bound render-ahead
+    // even when nextDrawable supplies no back pressure.
+    if(wait>0 && !NSThread.isMainThread)
+        std::this_thread::sleep_for(std::chrono::duration<double>(wait));
+    static const bool trace=getenv("CONTROL_TRACK_DEADLINE")!=nullptr;
+    const double submitted=CACurrentMediaTime();
+    target=std::min(target,submitted+2*period);
+    [surface addPresentedHandler:^(id<MTLDrawable> shown){
+        dispatch_semaphore_signal(slots);
+        if(trace)fprintf(stderr,"CONTROL_TARGET %.7f %.7f %.7f\n",submitted,target,shown.presentedTime);
+    }];
+    return target;
+}
 static void installPresent(Class cls){
     static std::once_flag once;
     std::call_once(once,[&]{
@@ -382,16 +440,35 @@ static void installPresent(Class cls){
         put(simple,a,imp_implementationWithBlock(^(id cb,id dr){
             if(presentPair(cb,dr,0))return;
             dr=resolveRenderSurface(dr,cb);measureNative(dr);
+            if(double deadline=scenePresentationTime(dr)){
+                if(deadline>0)((void(*)(id,SEL,id,double))origC)(cb,at,dr,deadline);
+                else ((void(*)(id,SEL,id))origA)(cb,simple,dr);
+                return;
+            }
             if(dr)((void(*)(id,SEL,id))origA)(cb,simple,dr);
         }));
         put(timed,b,imp_implementationWithBlock(^(id cb,id dr,double t){
             if(presentPair(cb,dr,t))return;
             dr=resolveRenderSurface(dr,cb);measureNative(dr);
+            if(double deadline=scenePresentationTime(dr)){
+                if(deadline>0)((void(*)(id,SEL,id,double))origC)(cb,at,dr,deadline);
+                else ((void(*)(id,SEL,id))origA)(cb,simple,dr);
+                return;
+            }
             if(dr)((void(*)(id,SEL,id,double))origB)(cb,timed,dr,t);
         }));
-        put(at,c,imp_implementationWithBlock(^(id cb,id dr,double t){dr=resolveRenderSurface(dr,cb);measureNative(dr);if(dr)((void(*)(id,SEL,id,double))origC)(cb,at,dr,t);}));
+        put(at,c,imp_implementationWithBlock(^(id cb,id dr,double t){
+            dr=resolveRenderSurface(dr,cb);measureNative(dr);
+            if(double deadline=scenePresentationTime(dr)){
+                if(deadline>0)((void(*)(id,SEL,id,double))origC)(cb,at,dr,deadline);
+                else ((void(*)(id,SEL,id))origA)(cb,simple,dr);
+                return;
+            }
+            if(dr)((void(*)(id,SEL,id,double))origC)(cb,at,dr,t);
+        }));
     });
 }
+void updateReflectionFiltering();
 void installPresentationLayer(){
     loadFPSPreference();
     watchGameWindow();
@@ -399,11 +476,16 @@ void installPresentationLayer(){
     auto m=class_getInstanceMethod(CAMetalLayer.class,@selector(nextDrawable));
     acquireDrawable=method_getImplementation(m);
     method_setImplementation(m,imp_implementationWithBlock(^id(CAMetalLayer *layer){
+        updateReflectionFiltering();
         if(gameplayPresentation() && frameGenerationEnabled() && objc_getAssociatedObject(layer,&managedLayer)){
             auto surface=renderSurface(layer);if(surface)return surface;
         }
         return physicalSurface(layer);
     }));
+    // Install even with frame generation and MetalFX upscaling both off.
+    auto queue=[MTLCreateSystemDefaultDevice() newCommandQueue];
+    auto buffer=[queue commandBuffer];
+    if(buffer)installPresent(object_getClass(buffer));
 }
 void trialInterpolation(id<MTLFXTemporalScaler> scaler,id<MTLCommandBuffer> cb){
     if(!frameGenerationEnabled())return;

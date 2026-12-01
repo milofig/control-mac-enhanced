@@ -1,6 +1,8 @@
 """Launch the signed App Store game with a temporary, private menu overlay."""
 import os
+import plistlib
 import secrets
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -10,6 +12,96 @@ from menu_resource import cheats_tab_insertion
 
 INSTALL_DIR = Path.home() / "Library/Application Support/Control Mac Enhanced/App Store"
 INSTALLED_LIB = INSTALL_DIR/"ControlMetalFX.dylib"
+LAUNCHER_NAME = "Control Mac Enhanced Edition"
+LAUNCHER_ID = "io.controlmacenhanced.launcher"
+LAUNCHER_FILES = (
+    "store_trial.py", "recipe.py", "source/menu_resource.py",
+    "source/graphics_menu.js", "source/store_hud.js",
+)
+
+
+def launcher_locations():
+    return [root / f"{LAUNCHER_NAME}.app" for root in
+            (Path("/Applications"), Path.home() / "Applications")]
+
+
+def managed_launcher(bundle):
+    if bundle.is_symlink() or not bundle.is_dir():
+        return False
+    try:
+        with (bundle / "Contents/Info.plist").open("rb") as stream:
+            info = plistlib.load(stream)
+    except (OSError, ValueError):
+        return False
+    return (info.get("CFBundleIdentifier") == LAUNCHER_ID
+            and info.get("ControlEnhancedLauncher") is True)
+
+
+def install_launcher(app):
+    locations = launcher_locations()
+    personal = locations[-1]
+    personal.parent.mkdir(exist_ok=True)
+    usable = [path for path in locations if os.access(path.parent, os.W_OK)
+              and (managed_launcher(path) or not (path.exists() or path.is_symlink()))]
+    if not usable:
+        raise ValueError(f"No free location for {LAUNCHER_NAME}.app in Applications.")
+    target = next((path for path in usable if managed_launcher(path)), usable[0])
+    with tempfile.TemporaryDirectory(prefix=".control-enhanced-", dir=target.parent) as work:
+        stage = Path(work) / target.name
+        contents = stage / "Contents"
+        resources = contents / "Resources"
+        binary = contents / "MacOS/Launch"
+        binary.parent.mkdir(parents=True)
+        for name in LAUNCHER_FILES:
+            dest = resources / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(recipe.ROOT / name, dest)
+        for name in ("Assets.car", "ControlEnhanced.icns"):
+            shutil.copyfile(recipe.ROOT / "source/launcher-icon" / name, resources / name)
+        (resources / "game-path").write_text(str(app), encoding="utf-8")
+        binary.write_text("""#!/bin/bash
+set -eu
+resources="$(cd "$(dirname "$0")/../Resources" && pwd)"
+exec /usr/bin/python3 -B "$resources/store_trial.py" finder "$(cat "$resources/game-path")"
+""", encoding="utf-8")
+        binary.chmod(0o755)
+        (contents / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": LAUNCHER_ID,
+            "CFBundleName": LAUNCHER_NAME,
+            "CFBundleDisplayName": LAUNCHER_NAME,
+            "CFBundleExecutable": "Launch",
+            "CFBundleIconFile": "ControlEnhanced",
+            "CFBundleIconName": "ControlEnhanced",
+            "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": "1.0",
+            "CFBundleVersion": "1",
+            "ControlEnhancedLauncher": True,
+            "LSUIElement": True,
+        }))
+        recipe.checked("/usr/bin/codesign", "--force", "--sign", "-", stage)
+        recipe.verify(stage)
+        old = Path(work) / "previous.app"
+        if managed_launcher(target):
+            target.rename(old)
+        elif target.exists() or target.is_symlink():
+            raise ValueError(f"Applications already contains {target.name}.")
+        try:
+            stage.rename(target)
+        except OSError:
+            if old.exists():
+                old.rename(target)
+            raise
+    print(f"Finder launcher installed at {target}")
+
+
+def launch_from_finder(app):
+    try:
+        return launch(app)
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        subprocess.run(["/usr/bin/osascript", "-e",
+                        'on run argv\n display alert "Control Mac Enhanced Edition" message item 1 of argv\nend run',
+                        str(exc)], check=False)
+        return 1
 
 def validate(app):
     app = app.expanduser().resolve(strict=True)
@@ -22,18 +114,35 @@ def validate(app):
     return app
 
 def enable(app):
+    print("Checking your Mac App Store copy…", flush=True)
     app = validate(app)
+    recipe.guard_closed(app)
     INSTALL_DIR.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=INSTALL_DIR) as build:
         result=Path(build)/INSTALLED_LIB.name
         env=dict(os.environ,CONTROL_GAME_LIBS=str(app/recipe.MAC),CONTROL_MOD_OUTPUT=str(result),CONTROL_STORE_BUILD='1')
+        print("Building the mod…", flush=True)
         subprocess.run(['/bin/bash',recipe.ROOT/'source/build.sh'],env=env,check=True)
-        os.replace(result,INSTALLED_LIB)
+        previous = Path(build) / "previous.dylib"
+        if INSTALLED_LIB.is_file():
+            shutil.copy2(INSTALLED_LIB, previous)
+        os.replace(result, INSTALLED_LIB)
+        try:
+            print("Installing and verifying the Applications launcher…", flush=True)
+            install_launcher(app)
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            if previous.is_file():
+                os.replace(previous, INSTALLED_LIB)
+            else:
+                INSTALLED_LIB.unlink()
+            raise
 
 def disable(app):
     recipe.guard_closed(app)
-    if INSTALLED_LIB.exists():
-        INSTALLED_LIB.unlink()
+    for bundle in launcher_locations():
+        if managed_launcher(bundle):
+            shutil.rmtree(bundle)
+    INSTALLED_LIB.unlink(missing_ok=True)
 
 def overlay_menu(resources, stock, menu, hud_script):
     # Coherent can load loose HTML independently of the packed menu.
@@ -67,7 +176,7 @@ def overlay_menu(resources, stock, menu, hud_script):
     hud.unlink()
     hud.write_bytes(html.replace(b"</body>", hud_script+b"</body>"))
 
-def launch(app):
+def launch(app, *, announce=False):
     app = validate(app)
     if not INSTALLED_LIB.is_file():
         raise ValueError("Enable the App Store build first.")
@@ -98,19 +207,25 @@ def launch(app):
         recipe.install_in_trial(app/recipe.PACK,packs,menu.encode())
         from menu_resource import install_store_hud
         install_store_hud(app/recipe.PACK, packs, hud_script)
-        env.update(DYLD_INSERT_LIBRARIES=str(lib),CONTROL_STORE_RESOURCES=str(resources),
+        env.update(RMD_METAL_FRAMEPACING_MODE="0",DYLD_INSERT_LIBRARIES=str(lib),CONTROL_STORE_RESOURCES=str(resources),
                    CONTROL_METALFX_MENU_TOKEN=token,
                    CONTROL_METALFX_MENU_FD=str(listener.fileno()))
-        return subprocess.call([executable],cwd=executable.parent,env=env,pass_fds=(listener.fileno(),))
+        with subprocess.Popen([executable], cwd=executable.parent, env=env,
+                              pass_fds=(listener.fileno(),)) as game:
+            if announce:
+                print("Game process started.", flush=True)
+            return game.wait()
 
 if __name__=='__main__':
     import sys
     import argparse
     parser=argparse.ArgumentParser()
-    parser.add_argument("action", choices=["enable","disable","launch"])
+    parser.add_argument("action", choices=["enable","disable","launch","finder"])
     parser.add_argument("app", type=Path)
     args=parser.parse_args()
     try:
-        sys.exit({"enable":enable,"disable":disable,"launch":launch}[args.action](args.app))
+        if args.action == "launch":
+            sys.exit(launch(args.app, announce=True))
+        sys.exit({"enable":enable,"disable":disable,"finder":launch_from_finder}[args.action](args.app))
     except (OSError,ValueError,subprocess.CalledProcessError) as exc:
         sys.exit(str(exc))

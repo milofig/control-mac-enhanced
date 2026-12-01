@@ -5,19 +5,32 @@
 #include <atomic>
 #include <unistd.h>
 
-static std::atomic<bool>& mediumPreference(){
-    static std::atomic<bool> medium{[]{
-        NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
-        return [defaults objectForKey:@"ControlMetalFXMediumReflections"] ?
-            (bool)[defaults boolForKey:@"ControlMetalFXMediumReflections"] : true;
-    }()};
-    return medium;
+static std::atomic<bool> upscalingEnabled;
+void reflectionUpscaling(bool enabled){upscalingEnabled.store(enabled);}
+static bool metalFXEnabled(){return upscalingEnabled.load();}
+static NSString *passesKey(bool upscaling){
+    return upscaling?@"ControlSmoothingWithMetalFX":@"ControlSmoothingWithoutMetalFX";
 }
-void setMedium(bool on){
-    mediumPreference().store(on);
-    [NSUserDefaults.standardUserDefaults setBool:on forKey:@"ControlMetalFXMediumReflections"];
+static bool allowed(int passes){return passes==0 || passes==1 || passes==2 || passes==4;}
+static int savedPasses(bool upscaling){
+    auto prefs=NSUserDefaults.standardUserDefaults;
+    auto value=[prefs objectForKey:passesKey(upscaling)];
+    if([value isKindOfClass:NSNumber.class] && allowed([value intValue]))return [value intValue];
+    if(upscaling)return 0;
+    auto medium=[prefs objectForKey:@"ControlMetalFXMediumReflections"];
+    return medium && ![medium boolValue]?4:2;
 }
-bool reflectionMedium(){return mediumPreference().load();}
+static std::atomic<int>& passChoice(bool upscaling){
+    static std::atomic<int> on{savedPasses(true)},off{savedPasses(false)};
+    return upscaling?on:off;
+}
+int reflectionPasses(){return passChoice(metalFXEnabled()).load();}
+void setReflectionPasses(int count){
+    if(!allowed(count))return;
+    bool on=metalFXEnabled();
+    passChoice(on).store(count);
+    [NSUserDefaults.standardUserDefaults setInteger:count forKey:passesKey(on)];
+}
 static unsigned *setting(const char *name){
     auto base=(unsigned char *)dlsym(RTLD_DEFAULT,name);
     Dl_info info={};
@@ -34,29 +47,9 @@ static unsigned *setting(const char *name){
     }
     return nullptr;
 }
-void reflectFrame(id<MTLCommandBuffer> cb){
+void updateReflectionFiltering(){
     static unsigned *passes=setting("g_uRaytracingReflectionFilterPassCount");
-    static unsigned *rays=setting("uRTSpecularSampleCount");
-    static unsigned high=passes?*passes:0;
-    if(!passes || !rays || high<2)return;
-    static const char *trigger=getenv("CONTROL_REFLECTION_BENCH");
-    static int index=-1;
-    static unsigned ticks=0;
-    if(trigger && index==-1 && (++ticks%16)==0 && access(trigger,F_OK)==0)index=0;
-    constexpr int block=140, blocks=8;
-    bool active=index>=0 && index<block*blocks;
-    const bool schedule[]={false,true,true,false,true,false,false,true};
-    unsigned phase=active?index/block:0;
-    bool enabled=active?schedule[phase]:reflectionMedium();
-    unsigned count=enabled?high/2:high;
+    if(!passes)return;
+    const unsigned count=reflectionPasses();
     if(*passes!=count)*passes=count;
-    if(active && index%block>=32){
-        int sample=index; unsigned samples=*rays;
-        double cpu=CACurrentMediaTime();
-        [cb addCompletedHandler:^(id<MTLCommandBuffer> c){
-            if(c.status==MTLCommandBufferStatusCompleted)
-                fprintf(stderr,"RTBENCH %d %u %u %u %.9f %.9f %.9f\n",sample,phase,count,samples,cpu,c.GPUStartTime,c.GPUEndTime);
-        }];
-    }
-    if(active && ++index==block*blocks)fprintf(stderr,"RTBENCH done\n");
 }

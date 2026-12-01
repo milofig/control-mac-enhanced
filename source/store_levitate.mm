@@ -40,8 +40,8 @@ void updateHover(void *ability){withScaledLimit(ability,0x278,hoverPercent.load(
 }
 
 void storeSetLevitateLimits(int height,int duration) {
-    raisePercent.store(height>=100 && height<=200 ? height : 100);
-    hoverPercent.store(duration>=100 && duration<=200 ? duration : 100);
+    raisePercent.store(height>=100 && height<=300 ? height : 100);
+    hoverPercent.store(duration>=100 && duration<=300 ? duration : 100);
 }
 
 bool storePrepareLevitate(uintptr_t game,void *player) {

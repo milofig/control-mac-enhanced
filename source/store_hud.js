@@ -7,11 +7,13 @@
         var request = new XMLHttpRequest();
         request.open("POST", endpoint + (active ? "on" : "off"), true);
         request.timeout = 500;
-        request.onloadend = function () {
+        request.onload = function () {
             pending = false;
             if (request.status === 200) { last = active; reported = Date.now(); }
         };
-        request.send();
+        request.onerror = request.ontimeout = request.onabort = function () { pending = false; };
+        try { request.send(); }
+        catch (error) { pending = false; }
     }
     function update() {
         report(!document.hidden && typeof g_HUDMode !== "undefined" && !!g_HUDMode.m_bIsHudVisible);

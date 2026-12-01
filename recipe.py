@@ -167,13 +167,29 @@ def check_stock(app):
         raise ValueError("Mod filenames are already in use.")
     verify_vendor(app)
 
+def check_enabled(app, backup):
+    if not backup.exists():
+        return False
+    try:
+        manifest = json.loads((backup / "manifest.json").read_text())
+    except (OSError, ValueError) as error:
+        raise ValueError("Could not read the Mac Enhanced backup record.") from error
+    print("Checking the existing Mac Enhanced installation…", flush=True)
+    if (not isinstance(manifest, dict) or manifest.get("app") != str(app)
+            or states(app) != manifest.get("after")):
+        raise ValueError("Mac Enhanced has an existing backup, but this copy no longer matches the recorded installation.")
+    verify(app)
+    return True
+
 def install(app, backup):
     if backup.exists():
         raise ValueError("A rollback snapshot already exists. Use Restore first.")
     check_stock(app)
     with tempfile.TemporaryDirectory(prefix=".control-build-", dir=app.parent) as tmp:
         stage = Path(tmp) / "Game.app"
+        print("Building and checking the mod…", flush=True)
         build_candidate(app, stage)
+        print("Backing up the original files…", flush=True)
         before, after = states(app), states(stage)
         snapshot = Path(tmp) / "rollback"
         snapshot.mkdir()
@@ -186,6 +202,7 @@ def install(app, backup):
         guard_closed(app)
         os.rename(snapshot, backup)
         try:
+            print("Applying the mod and verifying the installation…", flush=True)
             for rel in FILES:
                 os.replace(stage / rel, app / rel)
             verify(app)
@@ -205,6 +222,9 @@ def main():
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.action == "preview":
+            if check_enabled(app, backup):
+                print("Compatible. Mac Enhanced is already enabled. Launch Control using Play in Steam.")
+                return
             check_stock(app)
             print("Supported, signed Steam installation:", app)
             for rel in FILES:
@@ -213,12 +233,9 @@ def main():
             return
         guard_closed(app)
         if args.action == "install":
-            if backup.exists():
-                manifest = json.loads((backup / "manifest.json").read_text())
-                if manifest.get("app") == str(app) and states(app) == manifest.get("after"):
-                    verify(app)
-                    print("Already enabled. Launch Control using Play in Steam.")
-                    return
+            if check_enabled(app, backup):
+                print("Already enabled. Launch Control using Play in Steam.")
+                return
             install(app, backup)
             print("Installed. Launch Control normally through Steam or Finder.")
         elif backup.exists():

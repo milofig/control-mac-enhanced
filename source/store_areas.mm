@@ -20,23 +20,24 @@ void updatePlayerStatus(void *pin) {
         stockUpdate(pin);
         return;
     }
-    auto &base=*reinterpret_cast<int *>(status+0x2c4);
+    auto base=*reinterpret_cast<const int *>(status+0x2c4);
     auto &scripted=*reinterpret_cast<int *>(status+0x2c8);
     auto forced=static_cast<unsigned char>(status[0x2f3]);
-    const int native=base, script=scripted;
+    const int script=scripted;
     const bool active=enabled.load(std::memory_order_relaxed) && !forced;
-    if(active && native==2)base=1;
-    if(active && script==2)scripted=-1;
+    const bool lift=active && (script==2 || (script==-1 && base==2));
+    // The base mode drives native locomotion transitions. Use the separate
+    // scripted-mode input to publish combat availability while preserving it.
+    if(lift)scripted=1;
     stockUpdate(pin);
-    if(active && native==2 && base==1)base=native;
-    if(active && script==2 && scripted==-1)scripted=script;
+    if(lift && scripted==1)scripted=script;
     if(trace){
         auto effective=*reinterpret_cast<int *>(status+0x29c);
-        uint64_t sample=(uint64_t(uint8_t(native))<<24) | (uint64_t(uint8_t(script))<<16) |
+        uint64_t sample=(uint64_t(uint8_t(base))<<24) | (uint64_t(uint8_t(script))<<16) |
             (uint64_t(uint8_t(effective))<<8) | (uint64_t(forced)<<1) | active;
         if(observed.exchange(sample)!=sample)
             fprintf(stderr,"[Control Cheats] App Store area base=%d scripted=%d effective=%d forced=%u override=%d\n",
-                    native,script,effective,forced,active);
+                    base,script,effective,forced,active);
     }
 }
 }

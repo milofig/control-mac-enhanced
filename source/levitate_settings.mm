@@ -28,7 +28,7 @@ void apply(NSDictionary *values) {
     unsigned slot = 0;
     for (NSString *key in @[@"height", @"duration"]) {
         int percent = [values[key] intValue];
-        if (percent < 100 || percent > 200) percent = 100;
+        if (percent < 100 || percent > 300) percent = 100;
         float delta = (percent-100)/100.0f;
         __atomic_store(limits + slot, &delta, __ATOMIC_RELEASE);
         ++slot;
@@ -84,7 +84,7 @@ NSDictionary *controlFlightSettings() {
 }
 
 bool controlSetFlightScale(NSString *axis,int percent) {
-    if ((! [axis isEqual:@"height"] && ![axis isEqual:@"duration"]) || percent<100 || percent>200) return false;
+    if ((! [axis isEqual:@"height"] && ![axis isEqual:@"duration"]) || percent<100 || percent>300) return false;
     std::lock_guard<std::mutex> guard(flightLock);
     if (!flightSettingsAvailable()) return false;
     NSMutableDictionary *values = [[NSUserDefaults.standardUserDefaults dictionaryForKey:preferencesKey] mutableCopy] ?: [NSMutableDictionary dictionary];

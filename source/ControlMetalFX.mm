@@ -10,24 +10,19 @@ void installPresentationLayer();
 void installFullHeight();
 void startMenuBridge();
 void installControlRate();
-void reflectFrame(id<MTLCommandBuffer>);
+
 void watchGeometryPasses(id<MTLDevice>);
 void trialInterpolation(id<MTLFXTemporalScaler>,id<MTLCommandBuffer>);
 
-bool encodeDenoising(id<MTLFXTemporalScaler>, id<MTLCommandBuffer>);
-bool reconstructionEnabled();
-void setReconstruction(bool);
+@interface NSObject (ControlTemporalScaler)
+- (id)initWithDevice:(id<MTLDevice>)device descriptor:(MTLFXTemporalScalerDescriptor*)descriptor history:(id)history;
+@end
 bool frameGenerationEnabled();
 void configureGeneration(bool);
 @interface ControlGraphicsSettings : NSObject
 -(void)toggleGeneration:(NSMenuItem*)item;
 @end
 @implementation ControlGraphicsSettings
--(void)toggleReconstruction:(NSMenuItem*)item{
-    bool on=!reconstructionEnabled();
-    setReconstruction(on);
-    item.state=on?NSControlStateValueOn:NSControlStateValueOff;
-}
 -(void)toggleGeneration:(NSMenuItem*)item{
     bool on=!frameGenerationEnabled();
     configureGeneration(on);
@@ -43,9 +38,6 @@ static void installSettings(){
         NSMenuItem *root=[bar addItemWithTitle:@"MetalFX" action:nil keyEquivalent:@""];
         root.submenu=[[NSMenu alloc] initWithTitle:@"MetalFX"];
         NSMenuItem *fg=[root.submenu addItemWithTitle:@"Frame Generation" action:@selector(toggleGeneration:) keyEquivalent:@""];
-        NSMenuItem *rr=[root.submenu addItemWithTitle:@"Ray Reconstruction — MetalFX Denoising" action:@selector(toggleReconstruction:) keyEquivalent:@""];
-        rr.target=settings;
-        rr.state=reconstructionEnabled()?NSControlStateValueOn:NSControlStateValueOff;
         fg.target=settings;fg.enabled=[MTLFXFrameInterpolatorDescriptor supportsDevice:MTLCreateSystemDefaultDevice()];
         fg.state=frameGenerationEnabled()?NSControlStateValueOn:NSControlStateValueOff;
     });
@@ -84,20 +76,16 @@ static void watchScaler(id<MTLFXTemporalScaler> scaler,id<MTLDevice> device) {
     if(!m)return;
     IMP original=method_getImplementation(m);
     IMP replacement=imp_implementationWithBlock(^(id self,id<MTLCommandBuffer> buffer){
-        reflectFrame(buffer);
-        bool rr=encodeDenoising(self,buffer);
-        if(!rr)((void(*)(id,SEL,id))original)(self,selector,buffer);
+        extern void noteStoreSceneEncode();
+        noteStoreSceneEncode();
+        ((void(*)(id,SEL,id))original)(self,selector,buffer);
         trialInterpolation(self,buffer);
         static std::atomic<bool> pending{false};
         if(pending.exchange(true))return;
-        NSString *path=rr?@"MetalFX Denoised":@"MetalFX Temporal";
-        if(!rr){
-            // Display the name observed on this scaler. Backend names are informational.
-            NSString *name=NSStringFromClass(object_getClass(self));
-            NSString *prefix=@"_MFXTemporalScalingEffect";
-            if([name hasPrefix:prefix] && name.length>prefix.length)
-                path=[path stringByAppendingFormat:@" (%@)",[name substringFromIndex:prefix.length]];
-        }
+        NSString *name=NSStringFromClass(object_getClass(self));
+        NSString *prefix=@"_MFXTemporalScalingEffect";
+        NSString *path=@"MetalFX Temporal";
+        if([name hasPrefix:prefix])path=[path stringByAppendingFormat:@" (%@)",[name substringFromIndex:prefix.length]];
         NSString *mode=[NSString stringWithFormat:@"%@  ·  %@",path,buffer.device.name];
         [buffer addCompletedHandler:^(id<MTLCommandBuffer> done){
             if(done.status==MTLCommandBufferStatusCompleted){announce(mode);installSettings();}
@@ -106,7 +94,7 @@ static void watchScaler(id<MTLFXTemporalScaler> scaler,id<MTLDevice> device) {
     });
     if(!class_addMethod(cls,selector,replacement,method_getTypeEncoding(m)))method_setImplementation(m,replacement);
     objc_setAssociatedObject(cls,&installed,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    NSLog(@"[ControlMetalFX] device=%@ scaler=%s input=%lux%lu output=%lux%lu interpolation=%d denoised=%d",device.name,class_getName(cls),(unsigned long)scaler.inputWidth,(unsigned long)scaler.inputHeight,(unsigned long)scaler.outputWidth,(unsigned long)scaler.outputHeight,[MTLFXFrameInterpolatorDescriptor supportsDevice:device],[MTLFXTemporalDenoisedScalerDescriptor supportsDevice:device]);
+    NSLog(@"[ControlMetalFX] device=%@ scaler=%s input=%lux%lu output=%lux%lu interpolation=%d",device.name,class_getName(cls),(unsigned long)scaler.inputWidth,(unsigned long)scaler.inputHeight,(unsigned long)scaler.outputWidth,(unsigned long)scaler.outputHeight,[MTLFXFrameInterpolatorDescriptor supportsDevice:device]);
 }
 
 __attribute__((constructor)) static void install() {
@@ -135,6 +123,12 @@ __attribute__((constructor)) static void install() {
         Factory original=(Factory)method_getImplementation(m);
         id (^factory)(id,id) __attribute__((ns_returns_retained)) = ^id __attribute__((ns_returns_retained))(id desc,id device){
             id scaler=original(desc,selector,device);
+            Class v4=NSClassFromString(@"_MFXTemporalScalingEffectV4");
+            if(scaler && v4 && ![scaler isKindOfClass:v4] && [v4 instancesRespondToSelector:@selector(initWithDevice:descriptor:history:)]){
+                id replacement=[[v4 alloc] initWithDevice:device descriptor:desc history:nil];
+                if(replacement)scaler=replacement;
+                else NSLog(@"[ControlMetalFX] V4 unavailable for this descriptor; using %@",NSStringFromClass([scaler class]));
+            }
             watchScaler(scaler,device);
             return scaler;
         };

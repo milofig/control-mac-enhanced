@@ -91,6 +91,8 @@ void watchGeometryPasses(id<MTLDevice> device){
         auto a=desc.colorAttachments[0].texture,b=desc.colorAttachments[1].texture;
         if(a.pixelFormat==MTLPixelFormatRGBA8Unorm && b.pixelFormat==MTLPixelFormatRGBA8Unorm && a.sampleCount==1 &&
            [desc.colorAttachments[2].texture.label hasPrefix:@"RendererX86::Decals::GBuffer3"]){
+            extern void noteStoreSceneEncode();
+            noteStoreSceneEncode();
             preserve(target,encoder,a,b);
         }
         if(!trace)return encoder;

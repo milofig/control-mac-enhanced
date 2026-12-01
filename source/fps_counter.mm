@@ -46,6 +46,10 @@ static void refreshLabels(){
         [CATransaction setDisableActions:YES];
         NSString *interval=count>1 && last>first
             ? [NSString stringWithFormat:@"%.1f ms",1000*(last-first)/(count-1)] : @"— ms";
+#ifdef CONTROL_STORE_BUILD
+        if(getenv("CONTROL_PAUSE_TRACE") && count>1 && last>first)
+            fprintf(stderr,"CONTROL_TIMING store presented %u frames, mean %.2f ms\n",count,1000*(last-first)/(count-1));
+#endif
         CGSize pixels=surface.drawableSize;
         label.string = [NSString stringWithFormat:@"%u FPS   %@\nFG %@   %.0f×%.0f",
                         count,interval,hudGenerationStatus(),pixels.width,pixels.height];

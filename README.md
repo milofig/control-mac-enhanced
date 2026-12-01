@@ -1,41 +1,41 @@
 # Control Ultimate Edition: Mac Enhanced
 
-This mod adds MetalFX ray denoising and frame generation to the native Mac release of Control Ultimate Edition. Both are optional and live in the game’s Display menu. You launch the game from Steam as usual.
+This mod adds V4 temporal upscaling and frame generation to the native Mac release of Control Ultimate Edition. Both are optional and live in the game’s Display menu. Levitate height and duration can each be set from 100% to 300% in Cheats. You launch the game from Steam as usual.
 
-## Dual-store preview
+## Install on Steam or Mac App Store
 
-Double-click **Control Mac Enhanced.command**. Pick Steam or Mac App Store with the arrow keys and press Return. If your copy is elsewhere, choose **Browse for Control**. Esc goes back.
+Double-click **Install.command** in the mounted disk image. Pick Steam or Mac App Store with the arrow keys and press Return. If your copy is elsewhere, choose **Browse for Control**. Highlight any option to see what it does. Esc goes back. The installer shows activity, elapsed time, and the current build or install step while it works.
 
-On Steam, choose **Enable mod**, then use Steam’s **Play** button. On the Mac App Store build (1.371, build 28), choose **Enable App Store graphics trial**, then **Launch enhanced** from this menu. **Launch original** opens the signed game normally. **Disable mod** removes the App Store add-on. The App Store trial uses a temporary resource overlay. Apple's game bundle and checkpoint storage stay in place.
+On Steam, choose **Enable mod**, then use Steam’s **Play** button. On the Mac App Store build (1.371, build 28), choose **Enable mod**. It adds **Control Mac Enhanced Edition** to Applications, or to your personal Applications folder if the system folder is read-only. Open that app in Finder to play. **Play with mod** in the installer works too. **Play original game** opens the signed game normally. **Disable mod** removes the add-on and its Finder launcher. The App Store build uses a temporary resource overlay. Apple's game bundle and checkpoint storage stay in place.
 
-The feature table below describes the Steam edition. On the App Store preview, we verified the M5 MetalFX scaler and frame generation in gameplay. The HUD shows when generated frames reach the screen. Frame generation pauses while the game is paused and resumes in gameplay. The App Store preview also includes borrowed powers and weapon forms. We tested borrowing and removing powers and weapon forms together on the 14-inch Mac, including native autosave and the return to Grip after removing equipped Spin. The levitation sliders apply during gameplay. The restricted-area switch bypasses regular and scripted holstering. Forced holstering still applies. Cross-Mac checkpoint loading is pending.
+The feature table below describes the Steam edition. On the App Store build, we verified the M5 MetalFX scaler and frame generation in gameplay. The HUD shows when generated frames reach the screen. Frame generation pauses while the game is paused and resumes in gameplay. The App Store preview also includes borrowed powers and weapon forms. We tested borrowing and removing powers and weapon forms together on the 14-inch Mac, including native autosave and the return to Grip after removing equipped Spin. The levitation sliders apply during gameplay. To use powers and weapons in restricted gameplay areas, turn on **Enable powers and weapons in restricted areas** in the Cheats tab. Forced holstering still applies. Cross-Mac checkpoint loading is pending. Weapon borrowing was unavailable in our offline App Store trial.
 
 ## What changes from the stock Mac release?
 
 | Feature | Stock Mac release | Mac Enhanced |
 | --- | --- | --- |
-| Reflection noise | Screen-space reflections can look grainy, and switching to ray-traced reflections can still leave visible noise. | **MetalFX Ray Denoising** filters ray-traced lighting during upscaling to give reflections a cleaner image. The game’s screen-space reflection algorithm is unchanged. |
-| RT reflection quality | A checkbox turns RT reflections on or off. | **Off / Medium / High**. High keeps the stock filter. Medium uses half as many reflection-filter passes with the same ray sample count. It reduces filtering work, with potentially more noise. |
+| Reflection noise | Screen-space reflections can look grainy, and switching to ray-traced reflections can still leave visible noise. | The existing MetalFX upscaling checkbox selects V4 where available and defaults to zero stock RT reflection smoothing passes. Temporal reconstruction acts on the whole image. |
+| RT reflection quality | A checkbox turns RT reflections on or off. | Keep the stock RT checkbox and select **No Smoothing / 1× / 2× / 4×** beneath it. This changes filter passes at the same ray count. The game remembers separate choices with MetalFX on and off. |
 | Frame generation | Each gameplay frame on screen comes from the renderer. | **MetalFX Frame Generation** inserts an intermediate frame between rendered frames on supported GPUs. Camera movement can look smoother at the same underlying game frame rate. The mod handles the HUD separately so text and the reticle can stay sharp. |
-| VSync target | The menu offers preset frame rates. | Pick any whole number from **30 to 120 FPS** with VSync on. For example, you can target 45 FPS when 60 is out of reach. |
+| VSync target | The game can fall back to fixed refresh-rate steps. | Pick any whole number from **30 to 120 FPS** with VSync on. 40 FPS is useful when 60 is out of reach. In Low Power Mode the arbitrary cap worked in windowed gameplay on both editions. Native fullscreen stayed at 30 FPS on the tested 14-inch MacBook Pro. |
 | In-game HUD | The stock Display menu has no counter that includes MetalFX-generated frames. | **Enable In-Game HUD** shows displayed FPS, average presentation interval, output resolution, and frame generation status. Active means the display received both generated and rendered frames in order. |
 | Output resolution | You select from the game’s resolution list. | Choose the aspect ratio first, then a matching resolution. Options include 4:3, 16:10, 16:9, 21:9, 32:9 and the display’s native ratio. |
 | MacBook fullscreen | The usual fullscreen area ends below the camera. | **Native (Full Height)** also uses the pixels beside the camera. Standard fullscreen remains available. |
 | MetalFX status | The game chooses its temporal scaler internally. | A startup message identifies the active MetalFX path and GPU after the first successful upscale. You can see which path actually ran on your Mac. |
 | Powers and weapon forms | Jesse earns them through progression. | The optional **Cheats** tab lets you try them early, adjust levitation, or use powers in restricted areas. Borrowed inventory is excluded from the save. |
 
-## Try it
+## Steam requirements and installation
 
 You need the Steam Mac version of Control Ultimate Edition 1.34, an APFS game volume, and Xcode command-line tools with the macOS 27.2 SDK. I’ve tested on a 14-inch M5 Pro. The game checks your GPU for MetalFX support.
 
-1. Quit Control and extract the release ZIP.
-2. Double-click **Control Mac Enhanced.command** and choose **Steam → Enable mod**. It checks your installed files, compiles the mod on your Mac and keeps a local rollback copy.
+1. Quit Control and open the release DMG.
+2. Double-click **Install.command** and choose **Steam → Enable mod**. It checks your installed files, compiles the mod on your Mac and keeps a local rollback copy.
 3. Open Control Ultimate Edition in Steam and click **Play**. Look under **Options → Display**.
 4. To go back to stock, quit Control, reopen the menu and choose **Steam → Disable mod and restore original**. Do this before a Steam update or file verification.
 
 The release contains source and scripts. All game assets come from your own installation.
 
-If an older Steam release is already enabled, restore the original with **Disable mod** before enabling this release. On the App Store build, **Enable App Store graphics trial** rebuilds the add-on. The HUD uses your previous FPS-counter preference.
+If an older Steam release is already enabled, restore the original with **Disable mod** before enabling this release. On the App Store build, **Enable mod** rebuilds the add-on. The HUD uses your previous FPS-counter preference.
 
 ## Cheats
 

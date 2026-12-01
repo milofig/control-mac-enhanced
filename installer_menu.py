@@ -1,10 +1,13 @@
 """Terminal interface for Control: Mac Enhanced."""
-import curses
 import argparse
+import curses
 import plistlib
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+from textwrap import wrap
+from time import monotonic
 
 ROOT = Path(__file__).resolve().parent
 STEAM = Path.home() / "Library/Application Support/Steam/steamapps/common/Control/Game.app"
@@ -34,11 +37,17 @@ def choose(window, heading, detail, options):
         line(1, "CONTROL ULTIMATE EDITION  /  MAC ENHANCED", curses.A_BOLD)
         line(3, heading, curses.A_BOLD)
         line(4, detail)
-        count = max(1, height - 9)
+        help_lines = wrap(options[index][1], width=max(1, width - 4))
+        help_count = min(len(help_lines), max(0, height - 10))
+        count = max(1, height - 9 - help_count)
         first = max(0, index - count + 1)
-        for i in range(first, min(len(options), first + count)):
-            line(6+i-first, ("  > " if i == index else "    ") + options[i],
-                 curses.A_REVERSE if i == index else 0)
+        visible = options[first:first + count]
+        for row, (label, _) in enumerate(visible):
+            selected = first + row == index
+            line(6 + row, ("  > " if selected else "    ") + label,
+                 curses.A_REVERSE if selected else 0)
+        for row, help_line in enumerate(help_lines[:help_count]):
+            line(7 + len(visible) + row, "  " + help_line)
         line(height-2, "Up/Down  Select     Return  Open     Esc  Back")
         window.refresh()
         key = window.getch()
@@ -60,6 +69,41 @@ def prompt(*args):
         return choose(window, *args)
     return curses.wrapper(run)
 
+def run_with_progress(command, status, *, waits_for_game=False):
+    interactive = sys.stdout.isatty()
+    started = monotonic()
+    frames = "|/-\\"
+    frame = 0
+    game_running = False
+    pending = ""
+    print(f"{status}…", flush=True)
+    with tempfile.TemporaryDirectory(prefix="control-progress-") as directory:
+        log = Path(directory) / "output"
+        with log.open("wb") as output, log.open(encoding="utf-8", errors="replace") as reader:
+            with subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT) as process:
+                while True:
+                    if interactive and not game_running:
+                        print("\r\033[K", end="", flush=True)
+                    pending += reader.read()
+                    messages = pending.split("\n")
+                    pending = messages.pop()
+                    for message in messages:
+                        print(message)
+                        if waits_for_game and message == "Game process started.":
+                            game_running = True
+                            print("Close Control to return to this menu.")
+                    if process.poll() is not None:
+                        print(pending + reader.read(), end="", flush=True)
+                        return process.returncode
+                    if interactive and not game_running:
+                        elapsed = int(monotonic() - started)
+                        print(f"  {frames[frame % len(frames)]}  {status}…  {elapsed}s", end="", flush=True)
+                    frame += 1
+                    try:
+                        process.wait(timeout=0.2)
+                    except subprocess.TimeoutExpired:
+                        pass
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--action", choices=("enable","disable"))
@@ -71,11 +115,24 @@ def main():
         if edition(custom) in (STORE, STEAM_ID) and custom not in apps:
             apps.insert(0, custom)
     while True:
-        names = ["Mac App Store" if edition(p) == STORE else "Steam" for p in apps]
-        i = prompt("Choose your installation", (args.action.capitalize() + " mod") if args.action else "", names + ["Browse for Control…", "Quit"])
-        if i is None or i == len(names)+1:
+        choices = [
+            ("Control from the Mac App Store",
+             "For a copy bought in the Mac App Store. Once enabled, open Control Mac Enhanced Edition from Applications.")
+            if edition(app) == STORE else
+            ("Control from Steam",
+             "For a copy installed through Steam. After enabling the mod, launch Control with Steam's Play button.")
+            for app in apps
+        ]
+        choices += [
+            ("Browse for Control…", "Find the game yourself if it is in a different folder or on another drive."),
+            ("Quit installer", "Close this menu."),
+        ]
+        detail = f"{args.action.capitalize()} mod" if args.action else "Choose where you installed Control."
+        i = prompt("Choose your copy of Control", detail, choices)
+        if i is None or i == len(apps) + 1:
             return
-        if i == len(names):
+        if i == len(apps):
+            print("Waiting for you to select your Control app…", flush=True)
             pick = subprocess.run(["osascript", "-e", 'POSIX path of (choose file with prompt "Choose Control Ultimate Edition" of type {"com.apple.application-bundle"})'], capture_output=True, text=True)
             if pick.returncode:
                 continue
@@ -90,23 +147,41 @@ def main():
         store = edition(app) == STORE
         while True:
             if store:
-                options = ["Enable App Store graphics trial", "Launch enhanced", "Disable mod", "Launch original", "Back"]
+                options = [
+                    ("Enable mod",
+                     "Install Mac Enhanced and add its launcher to Applications. Open that launcher to play with the mod."),
+                    ("Play with mod", "Open the game with Mac Enhanced. Enable the mod first."),
+                    ("Disable mod", "Remove Mac Enhanced and its Applications launcher."),
+                    ("Play original game", "Open the unmodified Mac App Store game. The mod stays installed for later."),
+                    ("Back", "Return to the list of Control installations."),
+                ]
             else:
-                options = ["Enable mod", "Disable mod and restore original", "Preview stock installation", "Launch from Steam", "Back"]
+                options = [
+                    ("Enable mod", "Install Mac Enhanced into your Steam copy. Use Steam's Play button after setup."),
+                    ("Disable mod", "Restore the original Steam game files saved when you enabled the mod."),
+                    ("Check compatibility", "Check whether your Steam build is supported or Mac Enhanced is already enabled."),
+                    ("Play from Steam", "Open the game through Steam using its current mod state."),
+                    ("Back", "Return to the list of Control installations."),
+                ]
             if args.action:
                 action = 0 if args.action == "enable" else (2 if store else 1)
             else:
-                action = prompt("Mac App Store · development build" if store else "Steam", str(app), options)
+                action = prompt("Mac App Store" if store else "Steam", str(app), options)
             if action is None or action == len(options)-1:
                 break
             if store:
                 cmd = ([sys.executable, "-B", ROOT/"store_trial.py", ["enable","launch","disable"][action], app] if action < 3 else ["open", app])
+                status = ("Enabling the Mac App Store mod", "Preparing to launch Mac Enhanced",
+                          "Removing the Mac App Store mod", "Opening the original game")[action]
             elif action == 3:
                 cmd = ["open", "steam://rungameid/870780"]
+                status = "Opening Control in Steam"
             else:
                 cmd = [sys.executable, ROOT/"recipe.py", ["install","restore","preview"][action], "--app", app]
-            result = subprocess.run(cmd)
-            input(("Done." if result.returncode == 0 else f"Exited with status {result.returncode}.") + " Press Return.")
+                status = ("Enabling the Steam mod", "Restoring the original Steam game",
+                          "Checking Steam compatibility")[action]
+            result = run_with_progress(cmd, status, waits_for_game=store and action == 1)
+            input(("\nDone." if result == 0 else f"\nFailed (exit status {result}).") + " Press Return.")
             if args.action:
                 return
 

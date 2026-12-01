@@ -11,10 +11,9 @@ void setShowFPS(bool);
 bool frameGenerationEnabled();
 NSString *generationStatus();
 void configureGeneration(bool);
-bool reconstructionEnabled();
-void setReconstruction(bool);
-void setMedium(bool);
-bool reflectionMedium();
+void setReflectionPasses(int);
+int reflectionPasses();
+void reflectionUpscaling(bool);
 
 int menuFrameRate();
 NSString *panelInfo();
@@ -40,19 +39,23 @@ static void serveMenu(int client,const std::string& capability){
     auto lineEnd=request.find("\r\n");if(lineEnd==std::string::npos)return;
     auto line=request.substr(0,lineEnd);auto space=line.rfind(" HTTP/");if(space==std::string::npos)return;
     auto route=line.substr(0,space);
-#ifdef CONTROL_STORE_BUILD
-    if(route=="POST /"+capability+"/gameplay/on" || route=="POST /"+capability+"/gameplay/off"){
+    const bool hud=route=="POST /"+capability+"/gameplay/on" || route=="POST /"+capability+"/gameplay/off";
+    const bool scene=route=="POST /"+capability+"/scene/on" || route=="POST /"+capability+"/scene/off";
+    if(hud || scene){
         extern void reportStoreHud(bool);
-        reportStoreHud(route.back()=='n');
+        extern void reportStoreScene(bool);
+        const bool on=route.back()=='n';
+        if(scene)reportStoreScene(on);
+#ifdef CONTROL_STORE_BUILD
+        else reportStoreHud(on);
+#endif
         static const char reply[]="HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         send(client,reply,sizeof(reply)-1,0);
         return;
     }
-#endif
     initializeMacCheats();
     auto device=MTLCreateSystemDefaultDevice();
     bool fgSupported=[MTLFXFrameInterpolatorDescriptor supportsDevice:device];
-    bool rrSupported=[MTLFXTemporalDenoisedScalerDescriptor supportsDevice:device];
     bool match=route=="GET /"+capability+"/state";
     const std::string prefix="POST /"+capability+"/rate/";
     if(route.rfind(prefix,0)==0){
@@ -61,15 +64,18 @@ static void serveMenu(int client,const std::string& capability){
             int fps=std::stoi(digits);if(fps>=30 && fps<=120){menuSetRate(fps);match=true;}
         }
     }
+    for(int count:{0,1,2,4}){
+        if(route=="POST /"+capability+"/smoothing/"+std::to_string(count)){setReflectionPasses(count);match=true;}
+    }
     for(bool on:{false,true}){
         std::string suffix=on?"/on":"/off";
+        if(route=="POST /"+capability+"/upscaling"+suffix){reflectionUpscaling(on);match=true;}
         if(route=="POST /"+capability+"/fps"+suffix){setShowFPS(on);match=true;}
         if(route=="POST /"+capability+"/sync"+suffix){menuSync(on);match=true;}
-        if(route=="POST /"+capability+"/medium"+suffix){setMedium(on);match=true;}
+
         if(fgSupported && route=="POST /"+capability+"/fg"+suffix){
             configureGeneration(on);[NSUserDefaults.standardUserDefaults setBool:on forKey:@"ControlMetalFXFrameGeneration"];match=true;
         }
-        if(rrSupported && route=="POST /"+capability+"/rr"+suffix){setReconstruction(on);match=true;}
     }
     if(route=="POST /"+capability+"/height/on")match=requestFullHeight();
     if(route=="POST /"+capability+"/height/off"){cancelFullHeight();match=true;}
@@ -94,7 +100,7 @@ static void serveMenu(int client,const std::string& capability){
     }
     }
     if(!match && !cheats)return;
-    NSString *json=[NSString stringWithFormat:@"{\"fpsSupported\":true,\"fps\":%d,\"heightPending\":%d,\"panel\":%@,\"rate\":%d,\"mediumSupported\":true,\"medium\":%d,\"fg\":%d,\"rr\":%d,\"fgSupported\":%d,\"rrSupported\":%d,\"fgStatus\":\"%@\"}",showFPS(),fullHeightPending(),panelInfo(),menuFrameRate(),reflectionMedium(),frameGenerationEnabled(),reconstructionEnabled(),fgSupported,rrSupported,generationStatus()];
+    NSString *json=[NSString stringWithFormat:@"{\"fpsSupported\":true,\"fps\":%d,\"heightPending\":%d,\"panel\":%@,\"rate\":%d,\"smoothing\":%d,\"fg\":%d,\"fgSupported\":%d,\"fgStatus\":\"%@\"}",showFPS(),fullHeightPending(),panelInfo(),menuFrameRate(),reflectionPasses(),frameGenerationEnabled(),fgSupported,generationStatus()];
     if(cheats || route.rfind("POST /"+capability+"/cheats/",0)==0) json=controlCheatStateJSON();
     if(route.rfind("POST",0)==0)NSLog(@"[ControlMetalFX] in-game menu %@",json);
     std::string body=json.UTF8String;

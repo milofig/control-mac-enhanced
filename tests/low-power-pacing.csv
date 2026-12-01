@@ -1,0 +1,21 @@
+edition,window,fps_cap,displayed_fps,median_ms,p95_ms
+Steam,windowed,37,37.06,33.33,33.33
+Steam,windowed,43,43.11,16.67,33.33
+Steam,windowed,53,52.97,16.67,33.33
+Steam,windowed,73,59.25,16.67,16.67
+Steam,windowed,40,40.0,33.33,33.33
+App Store,windowed,37,37.06,33.33,33.33
+App Store,windowed,43,43.0,16.67,33.33
+App Store,windowed,53,52.97,16.67,33.33
+App Store,windowed,73,60.0,16.67,16.67
+App Store,windowed,40,40.08,16.67,33.33
+Steam,native fullscreen,37,30.0,33.33,33.33
+Steam,native fullscreen,43,30.0,33.33,33.33
+Steam,native fullscreen,53,30.0,33.33,33.33
+Steam,native fullscreen,73,30.0,33.33,33.33
+Steam,native fullscreen,40,30.0,33.33,33.33
+App Store,native fullscreen,37,30.0,33.33,33.33
+App Store,native fullscreen,43,30.0,33.33,33.33
+App Store,native fullscreen,53,30.0,33.33,33.33
+App Store,native fullscreen,73,30.0,33.33,33.33
+App Store,native fullscreen,40,30.0,33.33,33.33

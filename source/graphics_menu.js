@@ -1,34 +1,48 @@
 (function () {
     var url = "__CONTROL_METALFX_ENDPOINT__";
-    var state = {}, tab, cheatsTab, pending = [], busy = false;
+    var state = {}, tab, cheatsTab, pending = [], busy = false, cheatRevision = 0;
+    var cheatStates = {}, cheatMasterPending = false, cheatMasterFailed = false;
     function send(action) {
         if (action.indexOf("rate/") === 0 && pending.length && pending[pending.length-1].indexOf("rate/") === 0)
             pending.pop();
+        if (action.indexOf("cheats/") === 0) ++cheatRevision;
         pending.push(action);
         pump();
     }
     function pump() {
         if (busy || !pending.length) return;
         busy = true;
-        var action = pending.shift(), req = new XMLHttpRequest();
+        var action = pending.shift(), req = new XMLHttpRequest(), finished = false;
         req.open(action === "state" ? "GET" : "POST", url + "/" + action, true);
         req.timeout = 3000;
-        req.onloadend = function () {
+        function finish(ok) {
+            if (finished) return;
+            finished = true;
             var cheatAction = action.indexOf("cheats/") === 0;
-            if (req.status === 200) {
-                if (cheatAction) cheatStates = JSON.parse(req.responseText);
-                else if (!pending.length) state = JSON.parse(req.responseText);
+            var response;
+            if (ok && req.status === 200) {
+                try { response = JSON.parse(req.responseText); }
+                catch (error) {}
+            }
+            if (response) {
+                if (cheatAction) {
+                    ++cheatRevision;
+                    cheatStates = response;
+                } else if (!pending.length) state = response;
             }
             if (action.indexOf("cheats/enabled/") === 0) {
                 cheatMasterPending = false;
-                if (req.status !== 200) cheatMasterFailed = true;
+                cheatMasterFailed = !response;
             }
             busy = false;
             if (tab && !pending.length) tab.forceUpdate();
             if (cheatsTab && !pending.length) cheatsTab.forceUpdate();
             pump();
-        };
-        req.send();
+        }
+        req.onload = function () { finish(true); };
+        req.onerror = req.ontimeout = req.onabort = function () { finish(false); };
+        try { req.send(); }
+        catch (error) { finish(false); }
     }
     window.webpackJsonp.push([["control-metal-menu"], {
         "control-metal-settings": function (module, exports, require) {
@@ -42,20 +56,19 @@
                 CONTROL_ASPECT: "Aspect Ratio",
                 CONTROL_ASPECT_INFO: "Choose the shape of the output image. Native uses the usable display area. Native (Full Height) uses the camera area after restarting the game. Move the pointer to the top edge to show the menu bar.",
                 CONTROL_MFX_FG: "Frame Generation (MetalFX)",
-                CONTROL_MFX_RR: "MetalFX Ray Denoising",
-                CONTROL_MFX_RR_INFO: "Uses the MetalFX temporal denoised upscaler to reduce noise in ray-traced lighting during upscaling. Enabling this turns off MSAA. We recommend leaving MSAA off, but you can turn it back on.",
                 CONTROL_MFX_FG_INFO: "Inserts interpolated frames between rendered gameplay frames. Pausing returns presentation to the game.",
-                CONTROL_MFX_REFLECTION_INFO: "Off disables ray-traced reflections. Medium uses half the reflection filter passes of High at the same ray sample count.",
-                CONTROL_RATE_INFO: "Sets the gameplay frame-rate target with VSync enabled, from 30 to 120 FPS.",
+                CONTROL_MFX_REFLECTION_INFO: "We recommend No Smoothing with MetalFX upscaling. Choose 1×, 2× or 4× to add filter passes if reflections look grainy. More passes soften reflection detail.",
+                CONTROL_RATE_INFO: "Caps the frame rate when VSync is enabled. The game can run below this limit.",
                 CONTROL_OUTPUT_INFO: "Sets the output resolution within the selected aspect ratio.",
-                CONTROL_MFX_REFLECTION: "Ray Traced Reflection Quality"
+                CONTROL_MFX_REFLECTION: "RT Reflection Smoothing",
+                CONTROL_SMOOTH_NONE: "No Smoothing", CONTROL_SMOOTH_ONE: "1×", CONTROL_SMOOTH_TWO: "2×", CONTROL_SMOOTH_FOUR: "4×"
             };
             tr.default = function (key) { if(key==="CONTROL_RATE")return originalTranslate.call(this,"MENU_OPTIONS_FRAME_RATE");
                 if(key==="CONTROL_OUTPUT")return originalTranslate.call(this,"MENU_OPTIONS_OUTPUT_RESOLUTION");
                 return labels[key] || originalTranslate.apply(this, arguments); };
             var proto = options.default.prototype;
             var render = proto.renderProperty, unmount = proto.componentWillUnmount;
-            var ids = { fg: 80001, rr: 80002, quality: 80003, rate: 80004, aspect: 80005, output: 80006, fps: 80007 };
+            var ids = { fg: 80001, quality: 80003, rate: 80004, aspect: 80005, output: 80006, fps: 80007 };
             function model(key, label, type, value) {
                 return {m_iPropertyID:ids[key], m_strNameLocID:label, m_eDataType:type, m_value:value};
             }
@@ -163,7 +176,7 @@
                 rowLabels=[];
                 return React.Children.toArray(stockOptions.call(this));
             };
-            var reflection, syncProperty, msaaProperty;
+            var reflection, syncProperty, upscaleProperty, reportedUpscale;
             proto.renderProperty = function (p, index) {
                 var row = render.call(this,p,index);
                 if (this.props.sectionType !== "Graphics") return row;
@@ -171,12 +184,15 @@
                 var names={
                     MENU_OPTIONS_OUTPUT_RESOLUTION:["CONTROL_ASPECT","CONTROL_OUTPUT"],
                     MENU_OPTIONS_VSYNC:["CONTROL_MFX_FG",p.m_strNameLocID,"CONTROL_FPS"],
-                    MENU_OPTIONS_RT_REFLECTION_QUALITY:["CONTROL_MFX_REFLECTION","CONTROL_MFX_RR"],
+                    MENU_OPTIONS_RT_REFLECTION_QUALITY:[p.m_strNameLocID,"CONTROL_MFX_REFLECTION"],
                     MENU_OPTIONS_FRAME_RATE:[syncProperty && syncProperty.m_value?"CONTROL_RATE":p.m_strNameLocID]
                 };
                 rowLabels.push.apply(rowLabels,names[p.m_strNameLocID] || [p.m_strNameLocID]);
                 switch (p.m_strNameLocID) {
-                case "MENU_OPTIONS_ANTI_ALIASING_QUALITY":msaaProperty=p;return row;
+                case "MENU_OPTIONS_SSAA_METALFX":
+                    upscaleProperty=p;
+                    if(reportedUpscale!==!!p.m_value){reportedUpscale=!!p.m_value;send("upscaling/"+(reportedUpscale?"on":"off"));}
+                    return row;
                 case "MENU_OPTIONS_OUTPUT_RESOLUTION":return buildGroups(p);
                 case "MENU_OPTIONS_VSYNC":
                     syncProperty = p;
@@ -188,23 +204,29 @@
                     return options.renderSlider(slider,types.OptionsEventType.Int,"ControlTrial");
                 case "MENU_OPTIONS_RT_REFLECTION_QUALITY":
                     reflection=p;
-                    var quality=model("quality","CONTROL_MFX_REFLECTION",types.DataType.ENUM,p.m_value ? (state.medium !== false ? 1 : 2) : 0);
-                    quality.m_bIsDisabled=p.m_bIsDisabled;
-                    quality.m_vecPossibleValues=["MENU_OPTIONS_OFF","MENU_OPTIONS_MEDIUM","MENU_OPTIONS_HIGH"].map(function(label,i){
-                        return {m_value:i,m_strLabelLocID:label};
+                    var quality=model("quality","CONTROL_MFX_REFLECTION",types.DataType.ENUM,state.smoothing || 0);
+                    quality.m_bIsDisabled=p.m_bIsDisabled || !p.m_value || state.smoothing===undefined;
+                    quality.m_vecPossibleValues=["CONTROL_SMOOTH_NONE","CONTROL_SMOOTH_ONE","CONTROL_SMOOTH_TWO","CONTROL_SMOOTH_FOUR"].map(function(label,i){
+                        return {m_value:[0,1,2,4][i],m_strLabelLocID:label};
                     });
-                    var choices=options.renderChoices(quality,types.OptionsEventType.Enum,true,"ControlTrial");
+                    var smoothing=options.renderChoices(quality,types.OptionsEventType.Enum,true,"ControlTrial");
                     var titleMode=require("./northlight/Link/Description.ts").DescriptionMode.TITLE_ONLY;
-                    return [React.cloneElement(choices,{descriptionMode:titleMode}),toggle("rr","CONTROL_MFX_RR")];
+                    return [row,React.cloneElement(smoothing,{key:"rt-smoothing",descriptionMode:titleMode}),
+                        React.createElement("div",{key:"rt-smoothing-help"},labels.CONTROL_MFX_REFLECTION_INFO)];
                 }
                 return row;
             };
             proto.componentWillUnmount=function(){
-                if(tab===this){tab=null;reflection=null;syncProperty=null;msaaProperty=null;}
+                if(tab===this){tab=null;reflection=null;syncProperty=null;}
                 if(unmount)unmount.call(this);
             };
             var trigger=engine.trigger;
+            engine.on("ShowMenu",function(menu){
+                send(menu && menu.m_bIsPauseMenu ? "scene/off" : "scene/on");
+            });
             engine.trigger=function(event,id,value){
+                if(event==="OnContinueGameClicked" || event==="OnNewGameClicked" || event==="OnResumeClicked")
+                    send("scene/on");
                 if(event==="OnStringControlTrialPropertySet" && output){
                     if(id===ids.aspect){
                         var group=groups.filter(function(g){return g.name===value;})[0];
@@ -223,27 +245,25 @@
                 if (event==="OnBoolGraphicsPropertySet" && syncProperty && syncProperty.m_iPropertyID===id)
                     send("sync/"+(value?"on":"off"));
                 if (event==="OnEnumControlTrialPropertySet" && id===ids.quality && reflection){
-                    if (!!reflection.m_value !== !!value)
-                        trigger.call(engine,"OnBoolGraphicsPropertySet",reflection.m_iPropertyID,!!value);
-                    if(value){state.medium=value===1;send("medium/"+(state.medium?"on":"off"));}return;
+                    if([0,1,2,4].indexOf(value)>=0){state.smoothing=value;send("smoothing/"+value);}
+                    return;
                 }
                 if (event==="OnIntControlTrialPropertySet" && id===ids.rate){
                     state.rate=Math.min(120,Math.max(30,Math.round(value)));
                     send("rate/"+state.rate);return;
                 }
-                if (event==="OnBoolControlTrialPropertySet" && (id===ids.rr || id===ids.fg || id===ids.fps)){
-                    var key=id===ids.rr?"rr":id===ids.fps?"fps":"fg";
-                    if(key==="rr" && value && msaaProperty){
-                        var off=Array.from(msaaProperty.m_vecPossibleValues).filter(function(choice){
-                            return choice.m_strLabelLocID==="MENU_OPTIONS_OFF";
-                        })[0];
-                        if(off && msaaProperty.m_value!==off.m_value)
-                            trigger.call(engine,"OnEnumGraphicsPropertySet",msaaProperty.m_iPropertyID,off.m_value);
-                    }
+                if (event==="OnBoolControlTrialPropertySet" && (id===ids.fg || id===ids.fps)){
+                    var key=id===ids.fps?"fps":"fg";
                     state[key]=!!value;
                     send(key+"/"+(value?"on":"off"));return;
                 }
-                return trigger.apply(this,arguments);
+                if((event==="OnBoolGraphicsPropertySet" || event==="OnEnumGraphicsPropertySet") && upscaleProperty && upscaleProperty.m_iPropertyID===id){
+                    reportedUpscale=!!value;
+                    send("upscaling/"+(reportedUpscale?"on":"off"));
+                }
+                var result=trigger.apply(this,arguments);
+                if(tab && (event==="OnBoolGraphicsPropertySet" || event==="OnEnumGraphicsPropertySet"))setTimeout(function(){if(tab)send("state");},250);
+                return result;
             };
 var cheatItems = [
     ["melee", "Melee"], ["launch", "Launch"], ["evade", "Evade"],
@@ -251,24 +271,24 @@ var cheatItems = [
     ["ground_slam", "Ground Slam"], ["shape", "Shape"], ["fracture", "Fracture"],
     ["grip", "Grip"], ["shatter", "Shatter"], ["spin", "Spin"],
     ["pierce", "Pierce"], ["charge", "Charge"], ["surge", "Surge"],
-    ["restricted_areas", "Allow powers and weapons in restricted areas"]
+    ["restricted_areas", "Enable powers and weapons in restricted areas"]
 ];
 labels.CONTROL_CHEATS = "Cheats";
-var cheatStates = {};
 var cheatReadStatus = "loading";
 var cheatRefreshTimer;
-var cheatMasterPending = false;
-var cheatMasterFailed = false;
 function readCheatStates(page) {
     var request = new XMLHttpRequest();
+    var revision = cheatRevision;
     request.open("GET", url + "/cheats/state", true);
     request.timeout = 3000;
     function finish(status, states) {
         if (page !== cheatsTab) return;
-        var changed = status !== cheatReadStatus || JSON.stringify(states) !== JSON.stringify(cheatStates);
-        cheatReadStatus = status;
-        cheatStates = states;
-        if (changed) page.forceUpdate();
+        if (revision === cheatRevision && !cheatMasterPending) {
+            var changed = status !== cheatReadStatus || JSON.stringify(states) !== JSON.stringify(cheatStates);
+            cheatReadStatus = status;
+            cheatStates = states;
+            if (changed) page.forceUpdate();
+        }
         cheatRefreshTimer = setTimeout(function () {
             if (page === cheatsTab) readCheatStates(page);
         }, 3000);
@@ -316,7 +336,7 @@ function renderFlightSlider(axis,index) {
     var label = "CONTROL_FLIGHT_"+axis.toUpperCase();
     var property = {m_iPropertyID:81100+index,m_eDataType:types.DataType.INTEGER,
         m_strNameLocID:label,m_value:cheatStates.flight[axis],
-        m_minValue:100,m_maxValue:200,m_valueStep:1};
+        m_minValue:100,m_maxValue:300,m_valueStep:1};
     var row = options.renderSlider(property,types.OptionsEventType.Int,"ControlCheats");
     return React.cloneElement(row,{strValuePostfix:"%"});
 }
@@ -337,7 +357,11 @@ proto.renderOptions = function () {
     var master = options.renderToggle({m_iPropertyID:81200,m_eDataType:types.DataType.BOOLEAN,
         m_strNameLocID:"CONTROL_ENABLE_CHEATS",m_value:!!cheatStates.enabled,
         m_bIsDisabled:!cheatStates.available || cheatMasterPending},types.OptionsEventType.Bool,"ControlCheats",true);
-    var rows = [master];
+    var rows = [React.cloneElement(master, {
+        descriptionMode:require("./northlight/Link/Description.ts").DescriptionMode.TITLE_ONLY
+    })];
+    if (cheatMasterPending)
+        rows.push(React.createElement("div", {key:"cheat-toggle-progress"}, "Updating cheats…"));
     if (cheatMasterFailed)
         rows.push(React.createElement("div", {key:"cheat-toggle-error"}, "Could not update cheats. Try again."));
     if (cheatPromptOpen) {
@@ -350,14 +374,23 @@ proto.renderOptions = function () {
         return rows;
     }
     if(!cheatStates.enabled) return rows;
-    if (cheatStates.borrowingAvailable === false)
+    if (cheatStates.borrowingAvailable === false) {
         rows.push(React.createElement("div",{key:"borrow-status"},
             "Borrowed powers and weapons are currently unavailable."));
+        return rows;
+    }
+    if (cheatStates.borrowingAvailable === true && !cheatStates.melee) {
+        rows.push(React.createElement("div",{key:"borrow-status"},
+            "Choose Continue or start a game, then open Cheats from the pause menu."));
+        return rows;
+    }
     cheatItems.forEach(function (entry,index) {
         var item = cheatStates[entry[0]], label = "CONTROL_CHEAT_" + entry[0];
+        if (!item) return;
+        if(entry[0]==="grip") rows.push(React.createElement("div",{key:"weapon-forms-heading"},"Service Weapon forms"));
         labels[label] = entry[1];
-        labels[label + "_INFO"] = item && item.earned ? "Unlocked in game." :
-            item ? "Temporarily grant this item during play." : "Manual unlock unavailable.";
+        labels[label + "_INFO"] = item.earned ? "Unlocked in game." :
+            "Temporarily grant this item during play.";
         if (entry[0] === "restricted_areas") labels[label + "_INFO"] = "Keep combat controls available in areas that normally holster the Service Weapon.";
         rows.push(renderCheatSwitch(item,index,label));
         if (entry[0] === "levitate" && cheatStates.flight)
@@ -374,12 +407,12 @@ var triggerOther = engine.trigger;
 engine.trigger = function (event, id, value) {
     if (event === "OnIntControlCheatsPropertySet") {
         var axis = flightAxes[id-81100], percent = Number(value);
-        if (!axis || !cheatStates.flight || percent !== Math.round(percent) || percent<100 || percent>200) return;
+        if (!axis || !cheatStates.flight || percent !== Math.round(percent) || percent<100 || percent>300) return;
         if(cheatStates.enabled){cheatStates.flight[axis]=percent;send("cheats/flight/"+axis+"/"+percent); }
         return;
     }
     if (event !== "OnBoolControlCheatsPropertySet") return triggerOther.apply(this, arguments);
-    if (id === 81200) {
+    if (Number(id) === 81200) {
         if (!cheatsTab || !cheatStates.available || cheatPromptOpen || cheatMasterPending) return;
         if (value && !cheatStates.enabled) {
             cheatPromptOpen = true;

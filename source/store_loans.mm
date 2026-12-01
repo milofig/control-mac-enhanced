@@ -23,6 +23,8 @@ constexpr auto StoreOwner=@"app-store";
 constexpr uint64_t inventoryKey=0xc9f86520c729daa7ULL;
 constexpr size_t maxItems=16;
 constexpr unsigned maxRows=4096;
+constexpr uint32_t gameplayMode=0x0d408436;
+constexpr uint32_t pauseMenuMode=0x5016016d;
 
 struct Row { uint64_t item, parent; };
 struct Rows { const Row *data; uint32_t count, capacity; };
@@ -54,6 +56,7 @@ std::atomic<unsigned> wanted{0}, earned{0}, applied{0};
 std::atomic<bool> ready{false}, installed{false};
 unsigned rejected;
 void *inventoryOwner;
+void *readySession;
 unsigned frame;
 
 bool valid(Rows rows) {
@@ -250,10 +253,17 @@ void removeLoan(void *inventory,void *spawner,size_t index) {
 
 void update(void *server,float dt) {
     stockUpdate(server,dt);
-    if(++frame%12)return;
-    if(field<uint32_t>(server,0xd8)!=0x0d408436){ready.store(false);return;}
-    std::lock_guard<std::recursive_mutex> guard(inventoryLock);
+    auto mode=field<uint32_t>(server,0xd8);
     auto session=field<void *>(server,0xe8);
+    if(mode!=gameplayMode){
+        // The pause menu can change preferences for the current checkpoint.
+        // Apply those requests only when the simulation resumes.
+        if(mode!=pauseMenuMode || !session || session!=readySession)
+            ready.store(false);
+        return;
+    }
+    if(++frame%12 && ready.load())return;
+    std::lock_guard<std::recursive_mutex> guard(inventoryLock);
     static auto avatar=symbol<void *(*)(void *)>("_ZN8coregame17ServerGameSession27getSinglePlayerAvatarObjectEv");
     auto player=session && avatar?avatar(session):nullptr;
     auto inventory=playerInventory();
@@ -289,6 +299,7 @@ void update(void *server,float dt) {
         if(loans[i] && !loanPresent(bag,loans[i]) && !loanPresent(active,loans[i]))loans[i]=0;
     auto owned=readOwnership(bag,active);
     earned.store(owned);
+    readySession=session;
     ready.store(true);
     unsigned requested=wanted.load();
     rejected&=requested;
