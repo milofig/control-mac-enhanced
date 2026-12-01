@@ -2,15 +2,18 @@
 
 Mac Enhanced is a graphics, frame pacing, and cheats-enabling mod for the native Steam and Mac App Store versions of Control Ultimate Edition. MetalFX V4 upscaling on supported Macs steadies grainy ray-traced reflections, and four smoothing settings let you choose how much reflected detail to keep. MetalFX frame generation makes camera movement smoother while keeping subtitles and the reticle separate from generated frames. On a variable-refresh display, including MacBook Pro’s built-in ProMotion screen, you can set a VSync cap anywhere from 30 to 120 FPS in single-frame steps. That makes 40 FPS an option when 60 is out of reach.
 
-## Install on Steam or Mac App Store
+## Install
 
-Double-click **Install.command** in the mounted disk image. Pick Steam or Mac App Store with the arrow keys and press Return. If your copy is elsewhere, choose **Browse for Control**. Highlight any option to see what it does. Esc goes back. The installer shows activity, elapsed time, and the current build or install step while it works.
+[Download the latest release](https://github.com/milofig/control-mac-enhanced/releases/latest). Supported builds are Steam 1.34 and Mac App Store 1.371 (build 28).
 
-On Steam, choose **Enable mod**, then use Steam’s **Play** button. On the Mac App Store build (1.371, build 28), choose **Enable mod**. It adds **Control Mac Enhanced Edition** to Applications, or to your personal Applications folder if the system folder is read-only. Open that app in Finder to play. **Play with mod** in the installer works too. **Play original game** opens the signed game normally. **Disable mod** removes the add-on and its Finder launcher. The App Store build uses a temporary resource overlay. Apple's game bundle and checkpoint storage stay in place.
+1. Quit Control and open the downloaded DMG.
+2. Double-click **Install.command**, select your store, then choose **Enable mod**. On Steam, disable any older version of the mod first.
+3. On Steam, click **Play**. For the Mac App Store version, open **Control Mac Enhanced Edition** in Applications.
 
-The feature table below describes the Steam edition. The M5 MetalFX scaler and frame generation both ran during App Store gameplay tests. The HUD shows when generated frames reach the screen. Frame generation pauses while the game is paused and resumes in gameplay. The App Store preview also includes borrowed powers and weapon forms. On the 14-inch Mac, native autosave worked with borrowed powers and weapon forms active. Removing Spin while it was equipped returned Jesse to Grip. The levitation sliders apply during gameplay. To use powers and weapons in restricted gameplay areas, turn on **Enable powers and weapons in restricted areas** in the Cheats tab. Forced holstering still applies. Cross-Mac checkpoint loading is pending. Weapon borrowing was unavailable in the offline App Store trial.
+Graphics settings are under **Options → Display**. The **Cheats** tab includes early powers, six Service Weapon forms, and separate levitation height and duration sliders up to 300%.
 
-## What changes from the stock Mac release?
+<details>
+<summary>Full feature comparison with the stock Mac release</summary>
 
 | Feature | Stock Mac release | Mac Enhanced |
 | --- | --- | --- |
@@ -24,30 +27,50 @@ The feature table below describes the Steam edition. The M5 MetalFX scaler and f
 | MetalFX status | The game chooses its temporal scaler internally. | A startup message identifies the active MetalFX path and GPU after the first successful upscale. You can see which path actually ran on your Mac. |
 | Powers and weapon forms | Jesse earns them through progression. | The optional **Cheats** tab lets you try them early, adjust levitation, or use powers in restricted areas. Borrowed inventory is excluded from the save. |
 
-## Steam requirements and installation
+</details>
+
+<details>
+<summary>Requirements, updating, and uninstalling</summary>
 
 You need the Steam Mac version of Control Ultimate Edition 1.34, an APFS game volume, and Xcode command-line tools with the macOS 27.2 SDK. The test machine was a 14-inch MacBook Pro with an M5 Pro. The game checks your GPU for MetalFX support.
 
-1. Quit Control and open the release DMG.
-2. Double-click **Install.command** and choose **Steam → Enable mod**. It checks your installed files, compiles the mod on your Mac and keeps a local rollback copy.
-3. Open Control Ultimate Edition in Steam and click **Play**. Look under **Options → Display**.
-4. To go back to stock, quit Control, reopen the menu and choose **Steam → Disable mod and restore original**. Do this before a Steam update or file verification.
+Double-click **Install.command** in the mounted disk image. Pick Steam or Mac App Store with the arrow keys and press Return. If your copy is elsewhere, choose **Browse for Control**. Highlight any option to see what it does. Esc goes back. The installer shows activity, elapsed time, and the current build or install step while it works.
+
+On Steam, choose **Enable mod**, then use Steam’s **Play** button. On the Mac App Store build (1.371, build 28), choose **Enable mod**. It adds **Control Mac Enhanced Edition** to Applications, or to your personal Applications folder if the system folder is read-only. Open that app in Finder to play. **Play with mod** in the installer works too. **Play original game** opens the signed game normally. **Disable mod** removes the add-on and its Finder launcher. The App Store build uses a temporary resource overlay. Apple's game bundle and checkpoint storage stay in place.
+
+To go back to stock, quit Control, reopen the menu and choose **Steam → Disable mod and restore original**. Do this before a Steam update or file verification.
 
 The release contains source and scripts. All game assets come from your own installation.
 
 If an older Steam release is already enabled, restore the original with **Disable mod** before enabling this release. On the App Store build, **Enable mod** rebuilds the add-on. The HUD uses your previous FPS-counter preference.
 
-## Cheats
+</details>
+
+<details>
+<summary>App Store compatibility and known limitations</summary>
+
+The feature table describes the Steam edition. The M5 MetalFX scaler and frame generation both ran during App Store gameplay tests. The HUD shows when generated frames reach the screen. Frame generation pauses while the game is paused and resumes in gameplay. The App Store preview also includes borrowed powers and weapon forms. On the 14-inch Mac, native autosave worked with borrowed powers and weapon forms active. Removing Spin while it was equipped returned Jesse to Grip. The levitation sliders apply during gameplay. To use powers and weapons in restricted gameplay areas, turn on **Enable powers and weapons in restricted areas** in the Cheats tab. Forced holstering still applies. Cross-Mac checkpoint loading is pending. Weapon borrowing was unavailable in the offline App Store trial.
+
+</details>
+
+<details>
+<summary>Cheats and save behavior</summary>
 
 For a first playthrough, consider leaving cheats off. If you want to mess around with Jesse’s powers or try a weapon early, load your save and turn on **Options → Cheats → Enable Cheats Use**. You can also change how high Jesse levitates, how long she stays up, and whether she can use her powers in restricted areas.
 
 Your choices stick between sessions. Turn cheats off and the borrowed stuff goes away. Turn them back on and it remembers what you picked. Once you earn something in the story, its cheat grays out. The game keeps borrowed gear out of your save and saves story progress normally. Back up your save before trying progression-related cheats.
 
-## Fullscreen on a MacBook
+</details>
+
+<details>
+<summary>MacBook fullscreen and the camera area</summary>
 
 Start with **Native** for the usual fullscreen area below the camera. **Native (Full Height)** also uses the pixels beside the camera and needs a restart. Move the pointer to the top edge to reveal the menu bar.
 
-## Check what gets changed
+</details>
+
+<details>
+<summary>Steam installation changes, signing, and rollback</summary>
 
 From the extracted folder, run `shasum -a 256 -c SHA256SUMS` to check the files and `/usr/bin/python3 recipe.py preview` to see what the installer will touch. Keep the hidden rollback folder beside Game.app so Disable can put the original files back.
 
@@ -66,18 +89,19 @@ The installer changes four files and adds two. Paths are relative to Game.app.
 
 The build uses the installed game on an APFS volume. During signing it creates a temporary directory tree with hard links to unchanged files and independent APFS clones of the files that will change. The rollback directory retains the original executable, menu index, menu archive and resource seal. The large archive shares disk blocks with its original. The logical lengths shown by file browsers can greatly exceed the additional allocated storage.
 
-## What runs
-
 The dylib runs inside the game process with its permissions. Renderer hooks can cause crashes or visual glitches. The graphics menu sends requests to a listener bound to 127.0.0.1 with a random per-installation token. The installer uses local files and the system codesign tool. The normal game continues to use Steam services and the player's regular saves. Restoring the bundle does not rewind saves or graphics preferences.
 
 The installed bundle carries an ad hoc signature and enables the hardened runtime with the original game's listed entitlements. Restoring reinstates Remedy's original signed bytes. SHA-256 checks protect the rollback from overwriting unexpected changes to its target files. If Steam updates the installation first, the restore operation can stop and retain the backup for inspection.
 
-## Build from source
+</details>
+
+<details>
+<summary>Build from source and test rollback</summary>
 
 The build links to the installed Steam game’s ui.dylib, d3d.dylib and libsteam_api.dylib. For a nondefault Steam library, set CONTROL_GAME_LIBS to Game.app/Contents/MacOS within that installation.
 
 With the macOS SDK and clang installed, run `(cd source && bash build.sh)` for a standalone compile check. Review recipe.py, the native sources, and graphics_menu.js before running them. A local source build can have a different Mach-O UUID or signature from a distributed build.
 
-## Repeat the rollback check
-
 Run `/usr/bin/python3 verify_roundtrip.py` against a clean supported Steam installation. It installs into a temporary test bundle on the same volume, verifies the native library reference and hardened runtime flag, restores the files, checks the original code signature, compares SHA-256 hashes, and deletes the temporary test directory. This tests the installer and uninstaller. Gameplay compatibility requires a separate test on each supported macOS and GPU.
+
+</details>
