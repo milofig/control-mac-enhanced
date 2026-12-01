@@ -157,7 +157,7 @@ def main():
                 ]
             else:
                 options = [
-                    ("Enable mod", "Install Mac Enhanced into your Steam copy. Use Steam's Play button after setup."),
+                    ("Enable or update mod", "Install or update Mac Enhanced in your Steam copy. Use Steam's Play button after setup."),
                     ("Disable mod", "Restore the original Steam game files saved when you enabled the mod."),
                     ("Check compatibility", "Check whether your Steam build is supported or Mac Enhanced is already enabled."),
                     ("Play from Steam", "Open the game through Steam using its current mod state."),

@@ -59,6 +59,24 @@ def digest(path):
             h.update(block)
     return h.hexdigest()
 
+def payload_id():
+    # Track install inputs, including changes within a single release number.
+    files = [ROOT / "recipe.py"] + sorted(
+        f for f in (ROOT / "source").rglob("*")
+        if f.suffix in {".sh", ".cpp", ".hpp", ".h", ".mm", ".js", ".py"})
+    if (ROOT / "prebuilt").is_dir():
+        files.append(ROOT / "prebuilt/Steam.dylib")
+    h = hashlib.sha256()
+    for path in files:
+        h.update(path.relative_to(ROOT).as_posix().encode() + b"\0")
+        h.update(bytes.fromhex(digest(path)))
+    return h.hexdigest()
+
+def write_manifest(backup, record):
+    tmp = backup / "manifest.new"
+    tmp.write_text(json.dumps(record, indent=2))
+    os.replace(tmp, backup / "manifest.json")
+
 def checked(*args):
     subprocess.run(list(map(str, args)), check=True)
 
@@ -159,7 +177,10 @@ def recover(app, backup):
     # update or a third-party edit must never be overwritten by an old backup.
     for rel in FILES:
         key = str(rel)
-        if live[key] not in (before[key], after[key]) or digest(backup / rel) != before[key]:
+        valid = [before[key], after[key]]
+        if "pending" in record:
+            valid.append(record["pending"][key])
+        if live[key] not in valid or digest(backup / rel) != before[key]:
             raise ValueError(f"Unexpected change at {rel}. Backup retained.")
     for rel in reversed(FILES):
         key = str(rel)
@@ -195,7 +216,38 @@ def check_enabled(app, backup):
             or states(app) != manifest.get("after")):
         raise ValueError("Mac Enhanced has an existing backup, but this copy no longer matches the recorded installation.")
     verify(app)
-    return True
+    return manifest
+
+def upgrade(app, backup, manifest, incoming):
+    print("Updating the existing Steam mod…", flush=True)
+    with tempfile.TemporaryDirectory(prefix=".control-update-", dir=app.parent) as directory:
+        stock = Path(directory) / "original/Game.app"
+        def stock_file(src, dst):
+            rel = Path(src).relative_to(app)
+            if rel in FILES:
+                if manifest["before"][str(rel)] is not None:
+                    clone(backup / rel, dst)
+            else:
+                os.link(src, dst)
+        shutil.copytree(app, stock, symlinks=True, copy_function=stock_file)
+        if states(stock) != manifest["before"]:
+            raise ValueError("Rollback files do not match the original Steam installation.")
+        check_stock(stock)
+        stage = Path(directory) / "Game.app"
+        build_candidate(stock, stage)
+        after = states(stage)
+        guard_closed(app)
+        # Keep both versions recognizable until all replacements have committed.
+        write_manifest(backup, dict(manifest, pending=after))
+        try:
+            for rel in FILES:
+                os.replace(stage / rel, app / rel)
+            verify(app)
+            write_manifest(backup, dict(manifest, after=after, payload=incoming))
+        except BaseException:
+            recover(app, backup)
+            raise
+    print("Updated. Launch Control using Play in Steam.")
 
 def install(app, backup):
     if backup.exists():
@@ -214,7 +266,7 @@ def install(app, backup):
                 (snapshot / rel).parent.mkdir(parents=True, exist_ok=True)
                 clone(app / rel, snapshot / rel)
         (snapshot / "manifest.json").write_text(json.dumps(
-            {"app": str(app), "before": before, "after": after}, indent=2))
+            {"app": str(app), "before": before, "after": after, "payload": payload_id()}, indent=2))
         guard_closed(app)
         os.rename(snapshot, backup)
         try:
@@ -237,9 +289,20 @@ def main():
     descriptor = os.open(app.parent, os.O_RDONLY)
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        record_path = backup / "manifest.json"
+        if record_path.is_file() and "pending" in json.loads(record_path.read_text()):
+            if args.action == "preview":
+                print("Interrupted update. Choose Enable to finish or Disable to restore.")
+                return
+            guard_closed(app)
+            recover(app, backup)
+            if args.action == "restore":
+                print("Restored the original signed game.")
+                return
         if args.action == "preview":
-            if check_enabled(app, backup):
-                print("Compatible. Mac Enhanced is already enabled. Launch Control using Play in Steam.")
+            manifest = check_enabled(app, backup)
+            if manifest:
+                print("Compatible. Current mod is installed." if manifest.get("payload") == payload_id() else "Compatible. Mod update available. Choose Enable mod to update.")
                 return
             check_stock(app)
             print("Supported, signed Steam installation:", app)
