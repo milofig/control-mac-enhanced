@@ -386,7 +386,7 @@ static double scenePresentationTime(id<MTLDrawable> drawable){
     auto surface=(id<CAMetalDrawable>)drawable;
     CAMetalLayer *layer=surface.layer;
     const int cap=layer.displaySyncEnabled ? scenePresentationRate() : 0;
-    if(cap<30 || cap>120){
+    if(cap<=0){
         objc_setAssociatedObject(layer,&timelineKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return 0;
     }

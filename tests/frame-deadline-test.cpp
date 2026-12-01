@@ -2,7 +2,7 @@
 #include <cassert>
 #include <cstdio>
 int main(){
-    for(int fps=30;fps<=120;++fps){
+    for(int fps=30;fps<=360;++fps){
         double t=10000,previous=0;
         for(int i=0;i<100000;++i){
             if(i%997==0)previous=t+900;
@@ -13,5 +13,5 @@ int main(){
         }
     }
     assert(frameDeadline(10,NAN,40)==10.025);
-    puts("PASS 9,100,000 schedules, including stalls and poisoned future deadlines");
+    puts("PASS 33,100,000 schedules, including stalls and poisoned future deadlines");
 }

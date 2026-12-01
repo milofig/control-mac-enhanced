@@ -20,7 +20,10 @@ NSString *panelInfo();
 bool requestFullHeight();
 bool fullHeightPending();
 void cancelFullHeight();
-void menuSetRate(int);
+bool menuSetRate(int);
+int displayMaximumRate();
+bool rememberDisplayRate(bool);
+bool remembersDisplayRate();
 void menuSync(bool);
 NSString *controlCheatStateJSON();
 bool controlSetAbilityPreference(NSString *,bool);
@@ -60,8 +63,8 @@ static void serveMenu(int client,const std::string& capability){
     const std::string prefix="POST /"+capability+"/rate/";
     if(route.rfind(prefix,0)==0){
         auto digits=route.substr(prefix.size());
-        if(digits.size()>=2 && digits.size()<=3 && digits.find_first_not_of("0123456789")==std::string::npos){
-            int fps=std::stoi(digits);if(fps>=30 && fps<=120){menuSetRate(fps);match=true;}
+        if(!digits.empty() && digits.size()<=6 && digits.find_first_not_of("0123456789")==std::string::npos){
+            match=menuSetRate(std::stoi(digits));
         }
     }
     for(int count:{0,1,2,4}){
@@ -71,6 +74,7 @@ static void serveMenu(int client,const std::string& capability){
         std::string suffix=on?"/on":"/off";
         if(route=="POST /"+capability+"/upscaling"+suffix){reflectionUpscaling(on);match=true;}
         if(route=="POST /"+capability+"/fps"+suffix){setShowFPS(on);match=true;}
+        if(route=="POST /"+capability+"/rememberRate"+suffix)match=rememberDisplayRate(on);
         if(route=="POST /"+capability+"/sync"+suffix){menuSync(on);match=true;}
 
         if(fgSupported && route=="POST /"+capability+"/fg"+suffix){
@@ -100,7 +104,7 @@ static void serveMenu(int client,const std::string& capability){
     }
     }
     if(!match && !cheats)return;
-    NSString *json=[NSString stringWithFormat:@"{\"fpsSupported\":true,\"fps\":%d,\"heightPending\":%d,\"panel\":%@,\"rate\":%d,\"smoothing\":%d,\"fg\":%d,\"fgSupported\":%d,\"fgStatus\":\"%@\"}",showFPS(),fullHeightPending(),panelInfo(),menuFrameRate(),reflectionPasses(),frameGenerationEnabled(),fgSupported,generationStatus()];
+    NSString *json=[NSString stringWithFormat:@"{\"fpsSupported\":true,\"fps\":%d,\"heightPending\":%d,\"panel\":%@,\"rate\":%d,\"maxRate\":%d,\"rememberRate\":%d,\"smoothing\":%d,\"fg\":%d,\"fgSupported\":%d,\"fgStatus\":\"%@\"}",showFPS(),fullHeightPending(),panelInfo(),menuFrameRate(),displayMaximumRate(),remembersDisplayRate(),reflectionPasses(),frameGenerationEnabled(),fgSupported,generationStatus()];
     if(cheats || route.rfind("POST /"+capability+"/cheats/",0)==0) json=controlCheatStateJSON();
     if(route.rfind("POST",0)==0)NSLog(@"[ControlMetalFX] in-game menu %@",json);
     std::string body=json.UTF8String;

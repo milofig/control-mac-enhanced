@@ -58,6 +58,8 @@
                 CONTROL_MFX_FG: "Frame Generation (MetalFX)",
                 CONTROL_MFX_FG_INFO: "Inserts interpolated frames between rendered gameplay frames. Pausing returns presentation to the game.",
                 CONTROL_MFX_REFLECTION_INFO: "Start with No Smoothing with MetalFX upscaling. Choose 1×, 2× or 4× to add filter passes if reflections look grainy. More passes soften reflection detail.",
+                CONTROL_REMEMBER_RATE: "Remember refresh rate when reconnecting to this display",
+                CONTROL_REMEMBER_RATE_INFO: "Restore this display’s selected FPS cap when the game returns to it.",
                 CONTROL_RATE_INFO: "Caps the frame rate when VSync is enabled. The game can run below this limit.",
                 CONTROL_OUTPUT_INFO: "Sets the output resolution within the selected aspect ratio.",
                 CONTROL_MFX_REFLECTION: "RT Reflection Smoothing",
@@ -68,13 +70,13 @@
                 return labels[key] || originalTranslate.apply(this, arguments); };
             var proto = options.default.prototype;
             var render = proto.renderProperty, unmount = proto.componentWillUnmount;
-            var ids = { fg: 80001, quality: 80003, rate: 80004, aspect: 80005, output: 80006, fps: 80007, renderSize: 80008 };
+            var ids = { fg: 80001, quality: 80003, rate: 80004, aspect: 80005, output: 80006, fps: 80007, renderSize: 80008, rememberRate: 80009 };
             function model(key, label, type, value) {
                 return {m_iPropertyID:ids[key], m_strNameLocID:label, m_eDataType:type, m_value:value};
             }
             function toggle(key, label) {
                 var p = model(key,label,types.DataType.BOOLEAN,!!state[key]);
-                p.m_bIsDisabled = !state[key+"Supported"];
+                p.m_bIsDisabled = key==="rememberRate" ? !state.maxRate : !state[key+"Supported"];
                 var row=options.renderToggle(p,types.OptionsEventType.Bool,"ControlTrial",false);
                 return React.cloneElement(row,{key:key+(p.m_bIsDisabled?"-disabled":"-enabled")});
             }
@@ -211,7 +213,7 @@
                     MENU_OPTIONS_OUTPUT_RESOLUTION:["CONTROL_ASPECT","CONTROL_OUTPUT"],
                     MENU_OPTIONS_VSYNC:["CONTROL_MFX_FG",p.m_strNameLocID,"CONTROL_FPS"],
                     MENU_OPTIONS_RT_REFLECTION_QUALITY:[p.m_strNameLocID,"CONTROL_MFX_REFLECTION"],
-                    MENU_OPTIONS_FRAME_RATE:[syncProperty && syncProperty.m_value?"CONTROL_RATE":p.m_strNameLocID]
+                    MENU_OPTIONS_FRAME_RATE:syncProperty && syncProperty.m_value ? ["CONTROL_RATE","CONTROL_REMEMBER_RATE"] : [p.m_strNameLocID]
                 };
                 rowLabels.push.apply(rowLabels,names[p.m_strNameLocID] || [p.m_strNameLocID]);
                 switch (p.m_strNameLocID) {
@@ -226,9 +228,9 @@
                     return [toggle("fg","CONTROL_MFX_FG"),row,toggle("fps","CONTROL_FPS")];
                 case "MENU_OPTIONS_FRAME_RATE":
                     if (!syncProperty || !syncProperty.m_value) return row;
-                    var slider = model("rate","CONTROL_RATE",types.DataType.INTEGER,state.rate || p.m_value || 120);
-                    slider.m_maxValue=120; slider.m_minValue=30; slider.m_valueStep=1;
-                    return options.renderSlider(slider,types.OptionsEventType.Int,"ControlTrial");
+                    var slider = model("rate","CONTROL_RATE",types.DataType.INTEGER,state.rate || state.maxRate || 60);
+                    slider.m_maxValue=state.maxRate || 60; slider.m_minValue=Math.min(30,slider.m_maxValue); slider.m_valueStep=1;
+                    return [options.renderSlider(slider,types.OptionsEventType.Int,"ControlTrial"),toggle("rememberRate","CONTROL_REMEMBER_RATE")];
                 case "MENU_OPTIONS_RT_REFLECTION_QUALITY":
                     reflection=p;
                     var quality=model("quality","CONTROL_MFX_REFLECTION",types.DataType.ENUM,state.smoothing || 0);
@@ -281,11 +283,11 @@
                     return;
                 }
                 if (event==="OnIntControlTrialPropertySet" && id===ids.rate){
-                    state.rate=Math.min(120,Math.max(30,Math.round(value)));
+                    state.rate=Math.min(state.maxRate,Math.max(Math.min(30,state.maxRate),Math.round(value)));
                     send("rate/"+state.rate);return;
                 }
-                if (event==="OnBoolControlTrialPropertySet" && (id===ids.fg || id===ids.fps)){
-                    var key=id===ids.fps?"fps":"fg";
+                if (event==="OnBoolControlTrialPropertySet" && (id===ids.fg || id===ids.fps || id===ids.rememberRate)){
+                    var key=id===ids.rememberRate?"rememberRate":id===ids.fps?"fps":"fg";
                     state[key]=!!value;
                     send(key+"/"+(value?"on":"off"));return;
                 }

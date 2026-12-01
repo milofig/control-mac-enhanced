@@ -12,6 +12,17 @@ static NSWindow *gameWindow(){
     }
     return lastGameWindow;
 }
+void updateDisplayCap(NSString *,int);
+static void refreshDisplayCap(){
+    NSScreen *screen=gameWindow().screen;
+    if(!screen)return;
+    CGDirectDisplayID display=[screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+    CFUUIDRef uuid=CGDisplayCreateUUIDFromDisplayID(display);
+    if(!uuid)return;
+    NSString *identifier=CFBridgingRelease(CFUUIDCreateString(nullptr,uuid));
+    CFRelease(uuid);
+    updateDisplayCap(identifier,(int)screen.maximumFramesPerSecond);
+}
 static bool usesCameraDisplay(NSScreen *s){
     return s && CGDisplayIsBuiltin([s.deviceDescription[@"NSScreenNumber"] unsignedIntValue]) && s.safeAreaInsets.top>0;
 }
@@ -187,6 +198,13 @@ void installFullHeight(){
     applyPendingOutput();
     dispatch_async(dispatch_get_main_queue(),^{
         NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+        refreshDisplayCap();
+        for(NSString *event in @[NSWindowDidChangeScreenNotification, NSWindowDidBecomeMainNotification,
+                NSApplicationDidChangeScreenParametersNotification, NSApplicationDidBecomeActiveNotification]){
+            [center addObserverForName:event object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+                refreshDisplayCap();
+            }];
+        }
         for(NSString *name in @[NSWindowWillExitFullScreenNotification,NSWindowWillCloseNotification,
                                NSWindowDidResignKeyNotification]){
             [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n){

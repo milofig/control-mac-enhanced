@@ -6,17 +6,10 @@
 #include <cstring>
 #include <cstdint>
 #include <algorithm>
-static std::atomic<int> requested{0};
 static std::atomic<bool> synchronizedGame{false};
-static std::atomic<int> originalRate{120};
-
-
-int menuFrameRate(){return requested.load() ?: originalRate.load() ?: 120;}
+int menuFrameRate();
+int displayMaximumRate();
 int syncTarget(){return synchronizedGame.load()?menuFrameRate():0;}
-void menuSetRate(int fps){
-    requested.store(fps);
-    [NSUserDefaults.standardUserDefaults setInteger:fps forKey:@"ControlTrialVSyncFPS"];
-}
 void menuSync(bool on){synchronizedGame.store(on);}
 
 bool controlWindowSettled();
@@ -55,7 +48,7 @@ int scenePresentationRate(){
     const auto scene=storeScene.load();
     const double now=CACurrentMediaTime();
     const bool active=scene!=StoreScene::Menu || now<storeEncodedUntil.load();
-    return active && synchronizedGame.load() && controlWindowSettled() ? requested.load() : 0;
+    return active && synchronizedGame.load() && controlWindowSettled() ? menuFrameRate() : 0;
 }
 
 #ifdef CONTROL_STORE_BUILD
@@ -128,7 +121,7 @@ static void applyRate(int native){
 #else
     // Northlight uses this value for its own pacing. Keep rendering free to
     // meet the selected cap and schedule the final drawable on one timeline.
-    int value=native>0 && scenePresentationRate()>0 ? std::max(native,120) : native;
+    int value=native>0 && scenePresentationRate()>0 ? std::max(native,displayMaximumRate()) : native;
     stockRate(value);
 #endif
 }
@@ -151,9 +144,6 @@ void installControlRate(){
     extern void reflectionUpscaling(bool);
     reflectionUpscaling([settings[@"m_eDLSSQuality"] intValue]!=0);
     synchronizedGame.store([settings[@"m_eVSync"] boolValue]);
-    originalRate.store([settings[@"m_eFrameRate"] intValue]);
-    int saved=(int)[NSUserDefaults.standardUserDefaults integerForKey:@"ControlTrialVSyncFPS"];
-    if(saved>=30 && saved<=120)requested.store(saved);
 #ifdef CONTROL_STORE_BUILD
     watchStoreDisplayLink();
 #endif
