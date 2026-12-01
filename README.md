@@ -1,6 +1,6 @@
 # Control Ultimate Edition: Mac Enhanced
 
-This mod adds V4 temporal upscaling and frame generation to the native Mac release of Control Ultimate Edition. Both are optional and live in the game’s Display menu. Levitate height and duration can each be set from 100% to 300% in Cheats. You launch the game from Steam as usual.
+Mac Enhanced is a graphics and frame pacing mod for the native Steam and Mac App Store versions of Control Ultimate Edition. MetalFX V4 upscaling on supported Macs steadies grainy ray-traced reflections, and four smoothing settings let you choose how much reflected detail to keep. MetalFX frame generation makes camera movement smoother while keeping subtitles and the reticle separate from generated frames. On a variable-refresh display, including MacBook Pro’s built-in ProMotion screen, you can set a VSync cap anywhere from 30 to 120 FPS in single-frame steps. That makes 40 FPS an option when 60 is out of reach.
 
 ## Install on Steam or Mac App Store
 
