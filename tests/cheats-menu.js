@@ -114,4 +114,6 @@ const resolutions=Options.prototype.renderProperty.call(graphics,{m_strNameLocID
 assert.ok(resolutions.some(m=>m.value==="2560x1080" && m.label.includes("50%")));
 assert.equal(resolutions[0].value,"5120x2160");
 assert.ok(resolutions[0].label.includes("100%"));
+assert.ok(resolutions.some(m=>m.value==="3413x1440" && m.label.endsWith("(67%)")));
+assert.ok(resolutions.some(m=>m.value==="1707x720" && m.label.endsWith("(33%)")));
 console.log("Ultrawide render fractions passed");

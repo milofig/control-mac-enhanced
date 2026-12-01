@@ -155,7 +155,7 @@
                 var size=dimensions(output.m_value), current=dimensions(p.m_value);
                 if(!(size[0]>0 && size[1]>0)) return null;
                 renderProperty=p;
-                renderModes=[[1,3,"33⅓%"],[2,5,"40%"],[1,2,"50%"],[2,3,"66⅔%"],[4,5,"80%"],[1,1,"100%"]].map(function(f){
+                renderModes=[[1,3,"33%"],[2,5,"40%"],[1,2,"50%"],[2,3,"67%"],[4,5,"80%"],[1,1,"100%"]].map(function(f){
                     var w=Math.round(size[0]*f[0]/f[1]),h=Math.round(size[1]*f[0]/f[1]);
                     return {value:w+"x"+h,label:w+" × "+h+" ("+f[2]+")",w:w,h:h};
                 });
