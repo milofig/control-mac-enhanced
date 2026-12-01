@@ -312,8 +312,13 @@ def main():
             return
         guard_closed(app)
         if args.action == "install":
-            if check_enabled(app, backup):
-                print("Already enabled. Launch Control using Play in Steam.")
+            manifest = check_enabled(app, backup)
+            if manifest:
+                incoming = payload_id()
+                if manifest.get("payload") != incoming:
+                    upgrade(app, backup, manifest, incoming)
+                    return
+                print("Already installed and up to date. Launch Control using Play in Steam.")
                 return
             install(app, backup)
             print("Installed. Launch Control normally through Steam or Finder.")
