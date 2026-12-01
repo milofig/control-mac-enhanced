@@ -22,7 +22,7 @@ Graphics settings are under **Options → Display**. The **Cheats** tab includes
 | Frame generation | Each gameplay frame on screen comes from the renderer. | **MetalFX Frame Generation** inserts an intermediate frame between rendered frames on supported GPUs. Camera movement can look smoother at the same underlying game frame rate. The mod handles the HUD separately so text and the reticle can stay sharp. |
 | VSync target | The game can fall back to fixed refresh-rate steps. | Pick any whole number from **30 to 120 FPS** with VSync on. 40 FPS is useful when 60 is out of reach. In Low Power Mode the arbitrary cap worked in windowed gameplay on both editions. Native fullscreen stayed at 30 FPS on the tested 14-inch MacBook Pro. |
 | In-game HUD | The stock Display menu has no counter that includes MetalFX-generated frames. | **Enable In-Game HUD** shows displayed FPS, average presentation interval, output resolution, and frame generation status. Active means the display received both generated and rendered frames in order. |
-| Output resolution | You select from the game’s resolution list. | Choose the aspect ratio first, then a matching resolution. Options include 4:3, 16:10, 16:9, 21:9, 32:9 and the display’s native ratio. |
+| Output resolution | You select from the game’s resolution list. | Choose the aspect ratio first, then a matching resolution. Options include 4:3, 16:10, 16:9, 21:9, 32:9 and the display’s native ratio. Native lists the panel’s physical resolution first. Render resolution uses fractions of the selected output. At 5120×2160, 50% is 2560×1080. |
 | MacBook fullscreen | The usual fullscreen area ends below the camera. | **Native (Full Height)** also uses the pixels beside the camera. Standard fullscreen remains available. |
 | MetalFX status | The game chooses its temporal scaler internally. | A startup message identifies the active MetalFX path and GPU after the first successful upscale. You can see which path actually ran on your Mac. |
 | Powers and weapon forms | Jesse earns them through progression. | The optional **Cheats** tab lets you try them early, adjust levitation, or use powers in restricted areas. Borrowed inventory is excluded from the save. |
@@ -58,7 +58,7 @@ The feature table describes the Steam edition. The M5 MetalFX scaler and frame g
 
 For a first playthrough, consider leaving cheats off. If you want to mess around with Jesse’s powers or try a weapon early, load your save and turn on **Options → Cheats → Enable Cheats Use**. You can also change how high Jesse levitates, how long she stays up, and whether she can use her powers in restricted areas.
 
-Your choices stick between sessions. Turn cheats off and the borrowed stuff goes away. Turn them back on and it remembers what you picked. Once you earn something in the story, its cheat grays out. The game keeps borrowed gear out of your save and saves story progress normally. Back up your save before trying progression-related cheats.
+Your choices stick between sessions. Turn cheats off and the borrowed stuff goes away. Turn them back on and it remembers what you picked. On Steam, powers and weapon forms can be selected before loading a checkpoint. Once gameplay starts, the mod grants only items that are still locked. Once you earn something in the story, its cheat grays out. The game keeps borrowed gear out of your save and saves story progress normally. Back up your save before trying progression-related cheats.
 
 </details>
 

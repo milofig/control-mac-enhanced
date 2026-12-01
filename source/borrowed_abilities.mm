@@ -138,6 +138,8 @@ void tick(void *status) {
 }
 }
 
+bool controlSteamLoansAvailable() { return game != nullptr; }
+
 extern "C" void controlInstallAbilities(const uint8_t *base) {
     if (memcmp(base+0xdbf080,"\x88\x02\x40\xf9",4) ||
         memcmp(base+0xdbf0d0,"\xe0\x03\x13\xaa",4)) return;
@@ -160,11 +162,12 @@ void controlLoadAbilityPreferences(NSString *owner) {
 }
 
 NSDictionary *controlLiveAbilities() {
-    if (!ready.load()) return @{};
+    if (!game) return @{};
+    bool known = ready.load();
     NSMutableDictionary *items=[NSMutableDictionary dictionary];
     for (size_t i=0;i<control::cheatItemCount();++i) {
         unsigned bit=1u<<i;
-        items[@(control::cheatItemKey(i))]=@{@"earned":@((earned.load()&bit)!=0),
+        items[@(control::cheatItemKey(i))]=@{@"earned":known ? (id)@((earned.load()&bit)!=0) : NSNull.null,
             @"override":@((requested.load()&bit)!=0),@"applied":@((applied.load()&bit)!=0)};
     }
     return items;
@@ -174,7 +177,7 @@ bool controlRequestAbility(NSString *owner,NSString *key,bool enabled) {
     for (size_t i=0;i<control::cheatItemCount();++i) {
         if (![key isEqual:@(control::cheatItemKey(i))]) continue;
         unsigned bit=1u<<i;
-        if (!ready.load() || (earned.load()&bit) || !controlSetRequestedCheat(owner,key,enabled)) return false;
+        if (!game || (ready.load() && (earned.load()&bit)) || !controlSetRequestedCheat(owner,key,enabled)) return false;
         if (enabled) requested.fetch_or(bit); else requested.fetch_and(~bit);
         return true;
     }

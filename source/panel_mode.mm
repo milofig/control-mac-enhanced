@@ -3,9 +3,14 @@
 #import <IOKit/graphics/IOGraphicsTypes.h>
 
 static NSWindow *gameWindow(){
-    for(NSWindow *w in NSApp.orderedWindows)
-        if(w.isVisible && w.canBecomeMainWindow && w.contentView.bounds.size.height>200)return w;
-    return NSApp.mainWindow;
+    static __weak NSWindow *lastGameWindow;
+    for(NSWindow *w in NSApp.orderedWindows){
+        if(![w isKindOfClass:NSClassFromString(@"Window")] || !w.screen ||
+           w.contentView.bounds.size.height<=200)continue;
+        lastGameWindow=w;
+        return w;
+    }
+    return lastGameWindow;
 }
 static bool usesCameraDisplay(NSScreen *s){
     return s && CGDisplayIsBuiltin([s.deviceDescription[@"NSScreenNumber"] unsignedIntValue]) && s.safeAreaInsets.top>0;
@@ -203,12 +208,15 @@ void installFullHeight(){
     });
 }
 NSString *panelInfo(){
+    static NSSize lastUsable, lastFull; // Accessed on the main queue.
     __block NSSize usable=NSZeroSize,full=NSZeroSize;
     dispatch_sync(dispatch_get_main_queue(),^{
         NSWindow *w=gameWindow();
+        if(!w.screen){usable=lastUsable;full=lastFull;return;}
         usable=nativePanel(w.screen,&full);
         if(getenv("CONTROL_HEIGHT_TRACE"))NSLog(@"Full-height menu window=%@ mask=%lu screen=%@ inset=%g usable=%@ physical=%@",w.class,w.styleMask,w.screen.localizedName,w.screen.safeAreaInsets.top,NSStringFromSize(usable),NSStringFromSize(full));
         if(!usesCameraDisplay(w.screen) || !(w.styleMask & NSWindowStyleMaskFullScreen))full=NSZeroSize;
+        if(usable.width>0 && usable.height>0){lastUsable=usable;lastFull=full;}
     });
     return [NSString stringWithFormat:@"[%d,%d,%d,%d]",(int)usable.width,(int)usable.height,(int)full.width,(int)full.height];
 }

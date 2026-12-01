@@ -68,7 +68,7 @@
                 return labels[key] || originalTranslate.apply(this, arguments); };
             var proto = options.default.prototype;
             var render = proto.renderProperty, unmount = proto.componentWillUnmount;
-            var ids = { fg: 80001, quality: 80003, rate: 80004, aspect: 80005, output: 80006, fps: 80007 };
+            var ids = { fg: 80001, quality: 80003, rate: 80004, aspect: 80005, output: 80006, fps: 80007, renderSize: 80008 };
             function model(key, label, type, value) {
                 return {m_iPropertyID:ids[key], m_strNameLocID:label, m_eDataType:type, m_value:value};
             }
@@ -80,7 +80,7 @@
             }
             var React=require("./node_modules/react/index.js");
             var DropDown=require("./northlight/LinkComponents/OptionsTab/OptionsDropDown.tsx").default;
-            var groups=[], output, selectedGroup="", lastSelection="";
+            var groups=[], output, renderProperty, renderModes=[], selectedGroup="", lastSelection="";
             var ratios=[[4,3],[16,10],[16,9],[21,9],[32,9]];
             function groupFor(w,h){
                 var closest=ratios.reduce(function(best,ratio){
@@ -129,6 +129,16 @@
                     add(panel[2],panel[3],"Native (Full Height)");
                 }
                 addMode(current[0],current[1]);
+                groups.forEach(function(group){
+                    if(group.name==="Native" && panel[0]>0){
+                        group.modes=group.modes.filter(function(m){return m.w<=panel[0] && m.h<=panel[1] || m.value===current.join("x");});
+                        group.modes.sort(function(a,b){
+                            if(a.w===panel[0] && a.h===panel[1])return -1;
+                            if(b.w===panel[0] && b.h===panel[1])return 1;
+                            return b.w-a.w || b.h-a.h;
+                        });
+                    }
+                });
                 var cur=current.join("x"), selectionKey=cur+"/"+panel.join("x");
                 var matching=groups.filter(function(g){return g.modes.some(function(o){return o.value===cur;});});
                 var actual=matching.filter(function(g){return g.name===selectedGroup;})[0] ||
@@ -139,6 +149,22 @@
                 selectedGroup=g.name;
                 return [dropdown("aspect","CONTROL_ASPECT",groups.map(function(g){return {value:g.name,label:g.name==="Native (Full Height)"?g.name+" — restart required":g.name};}),g.name,p.m_bIsDisabled,"control-aspect-"+groups.map(function(g){return g.name;}).join("/")),
                         dropdown("output","CONTROL_OUTPUT",g.modes,cur,p.m_bIsDisabled,"control-output-"+g.name)];
+            }
+            function renderResolution(p) {
+                if(!output || !output.m_value) return null;
+                var size=dimensions(output.m_value), current=dimensions(p.m_value);
+                if(!(size[0]>0 && size[1]>0)) return null;
+                renderProperty=p;
+                renderModes=[[1,3,"33⅓%"],[2,5,"40%"],[1,2,"50%"],[2,3,"66⅔%"],[4,5,"80%"],[1,1,"100%"]].map(function(f){
+                    var w=Math.round(size[0]*f[0]/f[1]),h=Math.round(size[1]*f[0]/f[1]);
+                    return {value:w+"x"+h,label:w+" × "+h+" ("+f[2]+")",w:w,h:h};
+                });
+                renderModes.reverse();
+                var key=current.join("x");
+                if(!renderModes.some(function(m){return m.value===key;}))
+                    renderModes.push({value:key,label:current[0]+" × "+current[1]+" (current)",w:current[0],h:current[1]});
+                return dropdown("renderSize","MENU_OPTIONS_RENDER_RESOLUTION",renderModes,key,p.m_bIsDisabled,
+                    "control-render-"+size.join("x")+"-"+key);
             }
             function applyMode(mode){
                 if(state.panel && mode.w===state.panel[2] && mode.h===state.panel[3]){
@@ -194,6 +220,7 @@
                     if(reportedUpscale!==!!p.m_value){reportedUpscale=!!p.m_value;send("upscaling/"+(reportedUpscale?"on":"off"));}
                     return row;
                 case "MENU_OPTIONS_OUTPUT_RESOLUTION":return buildGroups(p);
+                case "MENU_OPTIONS_RENDER_RESOLUTION":return renderResolution(p) || row;
                 case "MENU_OPTIONS_VSYNC":
                     syncProperty = p;
                     return [toggle("fg","CONTROL_MFX_FG"),row,toggle("fps","CONTROL_FPS")];
@@ -235,6 +262,11 @@
                             var closest=group.modes.reduce(function(a,b){return Math.abs(a.w-width)<=Math.abs(b.w-width)?a:b;});
                             if(value==="Native")closest=group.modes.filter(function(m){return m.w===state.panel[0] && m.h===state.panel[1];})[0] || closest;
                             applyMode(closest);tab.forceUpdate();}
+                        return;
+                    }
+                    if(id===ids.renderSize && renderProperty){
+                        var mode=renderModes.filter(function(m){return m.value===value;})[0];
+                        if(mode)trigger.call(engine,"OnDisplayModeGraphicsPropertySet",renderProperty.m_iPropertyID,mode.w,mode.h);
                         return;
                     }
                     if(id===ids.output){
@@ -389,7 +421,7 @@ proto.renderOptions = function () {
         if (!item) return;
         if(entry[0]==="grip") rows.push(React.createElement("div",{key:"weapon-forms-heading"},"Service Weapon forms"));
         labels[label] = entry[1];
-        labels[label + "_INFO"] = item.earned ? "Unlocked in game." :
+        labels[label + "_INFO"] = item.earned === null ? "Applies when gameplay starts if this item is still locked." : item.earned ? "Unlocked in game." :
             "Temporarily grant this item during play.";
         if (entry[0] === "restricted_areas") labels[label + "_INFO"] = "Keep combat controls available in areas that normally holster the Service Weapon.";
         rows.push(renderCheatSwitch(item,index,label));
@@ -426,7 +458,7 @@ engine.trigger = function (event, id, value) {
     }
     if(!cheatStates.enabled)return;
     var entry = cheatItems[id-81000], item = entry && cheatStates[entry[0]];
-    if (item && item.earned === false && typeof item.override === "boolean")
+    if (item && item.earned !== true && typeof item.override === "boolean")
         {item.override=!!value;send("cheats/"+entry[0]+(value?"/on":"/off"));}
 };
 

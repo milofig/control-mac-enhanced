@@ -1,11 +1,12 @@
 #import <Foundation/Foundation.h>
-#import <mach-o/dyld.h>
+#import <crt_externs.h>
 extern "C" void *SteamAPI_SteamUser_v023();
 extern "C" uint64_t SteamAPI_ISteamUser_GetSteamID(void *);
 extern "C" void controlInstallAbilities(const uint8_t *);
 void controlSetFlightOwner(NSString *);
 void controlLoadAbilityPreferences(NSString *);
 NSDictionary *controlLiveAbilities();
+bool controlSteamLoansAvailable();
 NSDictionary *controlFlightSettings();
 NSDictionary *controlRestrictedAreaState();
 bool controlRequestAbility(NSString *,NSString *,bool);
@@ -51,7 +52,7 @@ bool initializeMacCheats(){
  controlSetFlightOwner(profile);
  controlGateFlight(macCheatsEnabled());
  if(macCheatsEnabled()) controlLoadAbilityPreferences(profile);
- controlInstallAbilities(reinterpret_cast<const uint8_t*>(_dyld_get_image_header(0)));
+ controlInstallAbilities(reinterpret_cast<const uint8_t*>(_NSGetMachExecuteHeader()));
  return true;
 }
 bool controlSetAbilityPreference(NSString *key,bool enabled){
@@ -71,7 +72,8 @@ NSString *controlCheatStateJSON(){
  state[@"inventory"]=inventory;
  [state addEntriesFromDictionary:storeLiveLoans()];
  state[@"borrowingAvailable"]=@(storeLoansAvailable());
-
+#else
+ state[@"borrowingAvailable"]=@(controlSteamLoansAvailable());
 #endif
  state[@"enabled"]=@(macCheatsEnabled());state[@"available"]=@(profile!=nil);
  if(!profile && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.remedygames.control-ue"])

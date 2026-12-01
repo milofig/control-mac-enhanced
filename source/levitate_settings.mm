@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import <mach-o/dyld.h>
+#import <crt_externs.h>
 #include <dlfcn.h>
 #include <cstring>
 #include <mutex>
@@ -36,9 +37,7 @@ void apply(NSDictionary *values) {
 }
 
 void gameLoaded(const mach_header *header, intptr_t) {
-    Dl_info info{};
-    if (!dladdr(header,&info) || !info.dli_fname ||
-        header != _dyld_get_image_header(0)) return;
+    if (!header) return;
     const auto *base = reinterpret_cast<const uint8_t *>(header);
     const auto *h = reinterpret_cast<const mach_header_64 *>(header);
     if (h->magic != MH_MAGIC_64) return;
@@ -62,7 +61,7 @@ void gameLoaded(const mach_header *header, intptr_t) {
 
 void controlSetFlightOwner(NSString *owner) {
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ _dyld_register_func_for_add_image(gameLoaded); });
+    dispatch_once(&once, ^{ gameLoaded(reinterpret_cast<const mach_header *>(_NSGetMachExecuteHeader()), 0); });
     std::lock_guard<std::mutex> guard(flightLock);
     preferencesKey = [@"ControlLevitateScales." stringByAppendingString:owner];
     apply([NSUserDefaults.standardUserDefaults dictionaryForKey:preferencesKey]);
