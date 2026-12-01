@@ -4,6 +4,8 @@ import plistlib
 import secrets
 import shutil
 import socket
+import struct
+import uuid
 import subprocess
 import tempfile
 from pathlib import Path
@@ -59,11 +61,14 @@ def install_launcher(app):
         for name in ("Assets.car", "ControlEnhanced.icns"):
             shutil.copyfile(recipe.ROOT / "source/launcher-icon" / name, resources / name)
         (resources / "game-path").write_text(str(app), encoding="utf-8")
+        standalone = (recipe.ROOT / "runtime").is_dir()
+        if standalone:
+            shutil.copytree(recipe.ROOT / "runtime", resources / "runtime", symlinks=True)
         binary.write_text("""#!/bin/bash
 set -eu
 resources="$(cd "$(dirname "$0")/../Resources" && pwd)"
-exec /usr/bin/python3 -B "$resources/store_trial.py" finder "$(cat "$resources/game-path")"
-""", encoding="utf-8")
+exec PYTHON_COMMAND -B "$resources/store_trial.py" finder "$(cat "$resources/game-path")"
+""".replace("PYTHON_COMMAND", '"$resources/runtime/bin/python3"' if standalone else "/usr/bin/python3"), encoding="utf-8")
         binary.chmod(0o755)
         (contents / "Info.plist").write_bytes(plistlib.dumps({
             "CFBundleIdentifier": LAUNCHER_ID,
@@ -108,10 +113,27 @@ def validate(app):
     recipe.checked('/usr/bin/codesign','--verify','--strict',
                    '-R=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.9] and identifier "com.remedygames.control-ue"',app)
     executable = app / recipe.GAME
-    uuid = subprocess.check_output(['dwarfdump','--uuid',executable],text=True).split()[1]
-    if uuid != 'DB36B7EC-1D93-3FF4-9737-46E9D6F7082F':
-        raise ValueError('Unsupported App Store executable')
-    return app
+    with executable.open("rb") as stream:
+        header = stream.read(32)
+        if len(header) != 32 or header[:8] != bytes.fromhex("cffaedfe0c000001"):
+            raise ValueError("Unsupported App Store executable architecture")
+        command_count, command_bytes = struct.unpack_from("<II", header, 16)
+        if command_bytes > 1024 * 1024:
+            raise ValueError("Invalid executable load commands")
+        commands = stream.read(command_bytes)
+    offset = 0
+    for _ in range(command_count):
+        if offset + 8 > len(commands):
+            break
+        kind, size = struct.unpack_from("<II", commands, offset)
+        if size < 8 or offset + size > len(commands):
+            break
+        if kind == 0x1b and size == 24:
+            if uuid.UUID(bytes=commands[offset+8:offset+24]).hex == "db36b7ec1d933ff4973746e9d6f7082f":
+                return app
+            break
+        offset += size
+    raise ValueError("Unsupported App Store executable")
 
 def enable(app):
     print("Checking your Mac App Store copy…", flush=True)
@@ -120,9 +142,8 @@ def enable(app):
     INSTALL_DIR.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=INSTALL_DIR) as build:
         result=Path(build)/INSTALLED_LIB.name
-        env=dict(os.environ,CONTROL_GAME_LIBS=str(app/recipe.MAC),CONTROL_MOD_OUTPUT=str(result),CONTROL_STORE_BUILD='1')
-        print("Building the mod…", flush=True)
-        subprocess.run(['/bin/bash',recipe.ROOT/'source/build.sh'],env=env,check=True)
+        print("Preparing the mod library…", flush=True)
+        recipe.prepare_library(app, result, "AppStore")
         previous = Path(build) / "previous.dylib"
         if INSTALLED_LIB.is_file():
             shutil.copy2(INSTALLED_LIB, previous)

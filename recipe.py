@@ -93,6 +93,23 @@ def add_library(exe):
     struct.pack_into("<II", data, 16, count + 1, size + length)
     exe.write_bytes(data)
 
+def prepare_library(app, output, edition):
+    prebuilt = ROOT / "prebuilt"
+    if prebuilt.is_dir():
+        import platform
+        if platform.machine() != "arm64" or tuple(map(int, platform.mac_ver()[0].split(".")[:2])) < (27, 2):
+            raise ValueError("This standalone installer requires Apple silicon and macOS 27.2 or later.")
+        library = prebuilt / (edition + ".dylib")
+        expected = json.loads((prebuilt / "checksums.json").read_text())[library.name]
+        if digest(library) != expected:
+            raise ValueError(f"Checksum mismatch for {library.name}")
+        shutil.copy2(library, output)
+        return
+    env = dict(os.environ, CONTROL_GAME_LIBS=str(app / MAC), CONTROL_MOD_OUTPUT=str(output))
+    if edition == "AppStore":
+        env["CONTROL_STORE_BUILD"] = "1"
+    subprocess.run(["/bin/bash", ROOT / "source/build.sh"], env=env, check=True)
+
 def build_candidate(app, stage):
     # Signing requires the complete directory layout. Unchanged files get hard
     # links; only the four original files that can change get independent clones.
@@ -102,8 +119,7 @@ def build_candidate(app, stage):
         else:
             os.link(src, dst)
     shutil.copytree(app, stage, symlinks=True, copy_function=stage_file)
-    env = dict(os.environ, CONTROL_GAME_LIBS=str(app / MAC), CONTROL_MOD_OUTPUT=str(stage / LIB))
-    subprocess.run(["/bin/bash", ROOT / "source/build.sh"], env=env, check=True)
+    prepare_library(app, stage / LIB, "Steam")
     entitlements = stage.parent / "local-entitlements.plist"
     result = subprocess.check_output(["/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", str(app)])
     plistlib.loads(result)
@@ -187,7 +203,7 @@ def install(app, backup):
     check_stock(app)
     with tempfile.TemporaryDirectory(prefix=".control-build-", dir=app.parent) as tmp:
         stage = Path(tmp) / "Game.app"
-        print("Building and checking the mod…", flush=True)
+        print("Preparing and checking the mod…", flush=True)
         build_candidate(app, stage)
         print("Backing up the original files…", flush=True)
         before, after = states(app), states(stage)

@@ -1,4 +1,6 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
-exec /usr/bin/python3 -B installer_menu.py --action disable "$@"
+python=/usr/bin/python3
+if [[ -d runtime ]]; then python=./runtime/bin/python3; fi
+exec "$python" -B installer_menu.py --action disable "$@"

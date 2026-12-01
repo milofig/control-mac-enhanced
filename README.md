@@ -4,7 +4,7 @@ Mac Enhanced is a graphics, frame pacing, and cheats-enabling mod for the native
 
 ## Install
 
-[Download the latest release](https://github.com/milofig/control-mac-enhanced/releases/latest). Supported builds are Steam 1.34 and Mac App Store 1.371 (build 28).
+[Download the Mac installer](https://github.com/milofig/control-mac-enhanced/releases/download/v1.9.7/Control-Mac-Enhanced-v1.9.7-Standalone.dmg). No Xcode, Command Line Tools, or separate Python installation required. The installer requires Apple silicon and macOS 27.2 or later. Supported game builds are Steam 1.34 and Mac App Store 1.371 (build 28).
 
 1. Quit Control and open the downloaded DMG.
 2. Double-click **Install.command**, select your store, then choose **Enable mod**. On Steam, disable any older version of the mod first.
@@ -32,7 +32,7 @@ Graphics settings are under **Options → Display**. The **Cheats** tab includes
 <details>
 <summary>Requirements, updating, and uninstalling</summary>
 
-You need the Steam Mac version of Control Ultimate Edition 1.34, an APFS game volume, and Xcode command-line tools with the macOS 27.2 SDK. The test machine was a 14-inch MacBook Pro with an M5 Pro. The game checks your GPU for MetalFX support.
+The Steam installer needs Control Ultimate Edition 1.34 on an APFS volume. The DMG includes the compiled mod and a private Python runtime for the installer and App Store launcher. The test machine was a 14-inch MacBook Pro with an M5 Pro. The game checks your GPU for MetalFX support.
 
 Double-click **Install.command** in the mounted disk image. Pick Steam or Mac App Store with the arrow keys and press Return. If your copy is elsewhere, choose **Browse for Control**. Highlight any option to see what it does. Esc goes back. The installer shows activity, elapsed time, and the current build or install step while it works.
 
@@ -40,7 +40,7 @@ On Steam, choose **Enable mod**, then use Steam’s **Play** button. On the Mac 
 
 To go back to stock, quit Control, reopen the menu and choose **Steam → Disable mod and restore original**. Do this before a Steam update or file verification.
 
-The release contains source and scripts. All game assets come from your own installation.
+The release includes mod source, scripts, and compiled mod libraries. All game assets come from your own installation.
 
 If an older Steam release is already enabled, restore the original with **Disable mod** before enabling this release. On the App Store build, **Enable mod** rebuilds the add-on. The HUD uses your previous FPS-counter preference.
 
@@ -98,7 +98,7 @@ The installed bundle carries an ad hoc signature and enables the hardened runtim
 <details>
 <summary>Build from source and test rollback</summary>
 
-The build links to the installed Steam game’s ui.dylib, d3d.dylib and libsteam_api.dylib. For a nondefault Steam library, set CONTROL_GAME_LIBS to Game.app/Contents/MacOS within that installation.
+For a source build, install Xcode Command Line Tools with the macOS 27.2 SDK. The build links to the installed Steam game’s ui.dylib, d3d.dylib and libsteam_api.dylib. For a nondefault Steam library, set CONTROL_GAME_LIBS to Game.app/Contents/MacOS within that installation.
 
 With the macOS SDK and clang installed, run `(cd source && bash build.sh)` for a standalone compile check. Review recipe.py, the native sources, and graphics_menu.js before running them. A local source build can have a different Mach-O UUID or signature from a distributed build.
 
