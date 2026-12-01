@@ -4,7 +4,7 @@ Mac Enhanced is a graphics, frame pacing, and cheats-enabling mod for the native
 
 ## Install
 
-[Download the Mac installer](https://github.com/milofig/control-mac-enhanced/releases/download/v1.9.7/Control-Mac-Enhanced-v1.9.7-Standalone.dmg). No Xcode, Command Line Tools, or separate Python installation required. The installer requires Apple silicon and macOS 27.2 or later. Supported game builds are Steam 1.34 and Mac App Store 1.371 (build 28).
+[Download the Mac installer](https://github.com/milofig/control-mac-enhanced/releases/download/v1.9.8/Control-Mac-Enhanced-v1.9.8-Standalone.dmg). No Xcode, Command Line Tools, or separate Python installation required. The installer requires Apple silicon and macOS 27.2 or later. Supported game builds are Steam 1.34 and Mac App Store 1.371 (build 28).
 
 1. Quit Control and open the downloaded DMG.
 2. Double-click **Install.command**, select your store, then choose **Enable or update mod** (Steam) or **Enable mod** (Mac App Store).
@@ -42,7 +42,7 @@ To go back to stock, quit Control, reopen the menu and choose **Steam → Disabl
 
 The release includes mod source, scripts, and compiled mod libraries. All game assets come from your own installation.
 
-On Steam, **Enable or update mod** checks the installed mod against the incoming files, including updates within 1.9.7. Older installations without a recorded mod fingerprint are updated once. On the App Store build, **Enable mod** reinstalls the add-on. The HUD uses your previous FPS-counter preference.
+On Steam, **Enable or update mod** checks the installed mod against the incoming files, including updates within the same version. Older installations without a recorded mod fingerprint are updated once. On the App Store build, **Enable mod** reinstalls the add-on. The HUD uses your previous FPS-counter preference.
 
 </details>
 
