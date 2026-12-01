@@ -85,11 +85,8 @@
             var groups=[], output, renderProperty, renderModes=[], selectedGroup="", lastSelection="";
             var ratios=[[4,3],[16,10],[16,9],[21,9],[32,9]];
             function groupFor(w,h){
-                var closest=ratios.reduce(function(best,ratio){
-                    function error(r){return Math.abs(Math.log((w/h)/(r[0]/r[1])));}
-                    return error(ratio)<error(best)?ratio:best;
-                });
-                return closest.join(":");
+                var match=ratios.find(function(r){return Math.abs(h-w*r[1]/r[0])<=1;});
+                return match && match.join(":");
             }
             function dropdown(id,label,values,current,disabled,key){
                 var initial=values.filter(function(o){return o.value===current;})[0] || values[0];
@@ -115,9 +112,10 @@
                     if(w===panel[2] && h===panel[3]){add(w,h,"Native (Full Height)");return;}
                     var standard=groupFor(w,h);
                     var native=panel[0]>0 && Math.abs(w*panel[1]/panel[0]-h)<=1;
-                    var ratio=standard.split(":");
-                    if(!native || Math.abs(w/h/(ratio[0]/ratio[1])-1)<0.016)add(w,h,standard);
+                    if(panel[0]>0 && (w>panel[0] || h>panel[1]))return;
+                    if(standard)add(w,h,standard);
                     if(native)add(w,h,"Native");
+                    if(!native && !standard && w===current[0] && h===current[1])add(w,h,"Current");
                 }
                 Array.from(p.m_vecPossibleValues).forEach(function(o){var v=dimensions(o.m_value);addMode(v[0],v[1]);});
                 if(panel[0]>0 && panel[1]>0){
@@ -131,26 +129,20 @@
                     add(panel[2],panel[3],"Native (Full Height)");
                 }
                 addMode(current[0],current[1]);
-                groups.forEach(function(group){
-                    if(group.name==="Native" && panel[0]>0){
-                        group.modes=group.modes.filter(function(m){return m.w<=panel[0] && m.h<=panel[1] || m.value===current.join("x");});
-                        group.modes.sort(function(a,b){
-                            if(a.w===panel[0] && a.h===panel[1])return -1;
-                            if(b.w===panel[0] && b.h===panel[1])return 1;
-                            return b.w-a.w || b.h-a.h;
-                        });
-                    }
-                });
+                if(!groups.some(function(g){return g.modes.some(function(m){return m.w===current[0] && m.h===current[1];});}))
+                    add(current[0],current[1],"Current");
+                if(!groups.length)return null;
+                groups.forEach(function(group){group.modes.sort(function(a,b){return b.w-a.w || b.h-a.h;});});
                 var cur=current.join("x"), selectionKey=cur+"/"+panel.join("x");
                 var matching=groups.filter(function(g){return g.modes.some(function(o){return o.value===cur;});});
                 var actual=matching.filter(function(g){return g.name===selectedGroup;})[0] ||
-                           matching.filter(function(g){return g.name==="Native";})[0] || matching[0];
+                           matching.filter(function(g){return g.name==="Native";})[0] || matching[0] || groups.find(function(g){return g.name==="Native";}) || groups[0];
                 if(lastSelection!==selectionKey){selectedGroup=actual.name;lastSelection=selectionKey;}
                 if(state.heightPending && panel[2]>0)selectedGroup="Native (Full Height)";
                 var g=groups.filter(function(g){return g.name===selectedGroup;})[0] || actual;
                 selectedGroup=g.name;
-                return [dropdown("aspect","CONTROL_ASPECT",groups.map(function(g){return {value:g.name,label:g.name==="Native (Full Height)"?g.name+" — restart required":g.name};}),g.name,p.m_bIsDisabled,"control-aspect-"+groups.map(function(g){return g.name;}).join("/")),
-                        dropdown("output","CONTROL_OUTPUT",g.modes,cur,p.m_bIsDisabled,"control-output-"+g.name)];
+                return [dropdown("aspect","CONTROL_ASPECT",groups.map(function(g){return {value:g.name,label:g.name==="Native (Full Height)"?g.name+" — restart required":g.name};}),g.name,p.m_bIsDisabled,"control-aspect-"+g.name+"-"+groups.map(function(g){return g.name;}).join("/")),
+                        dropdown("output","CONTROL_OUTPUT",g.modes,cur,p.m_bIsDisabled,"control-output-"+g.name+"-"+panel.join("x")+"-"+cur)];
             }
             function renderResolution(p) {
                 if(!output || !output.m_value) return null;
@@ -260,10 +252,7 @@
                     if(id===ids.aspect){
                         var group=groups.filter(function(g){return g.name===value;})[0];
                         if(group){selectedGroup=value;
-                            var width=output.m_value.m_iResolutionX;
-                            var closest=group.modes.reduce(function(a,b){return Math.abs(a.w-width)<=Math.abs(b.w-width)?a:b;});
-                            if(value==="Native")closest=group.modes.filter(function(m){return m.w===state.panel[0] && m.h===state.panel[1];})[0] || closest;
-                            applyMode(closest);tab.forceUpdate();}
+                            applyMode(group.modes[0]);tab.forceUpdate();}
                         return;
                     }
                     if(id===ids.renderSize && renderProperty){

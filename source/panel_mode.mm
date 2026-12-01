@@ -161,8 +161,11 @@ static void updateFullHeight(){
     }
     NSPoint p=NSEvent.mouseLocation;
     BOOL reveal=trackingMenu || (p.x>=NSMinX(screen.frame) && p.x<NSMaxX(screen.frame) &&
-                          p.y>=NSMaxY(screen.frame)-screen.safeAreaInsets.top-1);
-    NSInteger level=reveal?NSMainMenuWindowLevel-1:NSMainMenuWindowLevel+2;
+                          p.y<=NSMaxY(screen.frame) && p.y>=NSMaxY(screen.frame)-screen.safeAreaInsets.top-1);
+    // Respect a permanently visible menu bar as well as hover-to-reveal.
+    BOOL menuVisible=NSMaxY(screen.visibleFrame)<NSMaxY(screen.frame) &&
+        !(NSApp.currentSystemPresentationOptions & (NSApplicationPresentationAutoHideMenuBar|NSApplicationPresentationHideMenuBar));
+    NSInteger level=(reveal || menuVisible)?NSMainMenuWindowLevel-1:NSMainMenuWindowLevel+2;
     if(host.level!=level)host.level=level;
 }
 static NSString *const pendingKey=@"ControlFullHeightOnNextLaunch";

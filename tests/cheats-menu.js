@@ -27,9 +27,10 @@ const names = {
     "ConfirmBox.tsx": { default: ConfirmBox }
 };
 const requests = [], timers = [];
-const engine = { on() {}, trigger() {} };
+const events = [], listeners = {};
+const engine = { on() {}, trigger(...args) { events.push(args); } };
 const environment = {
-    window: { addEventListener() {}, webpackJsonp: { push(bundle) {
+    window: { addEventListener(name, fn) { listeners[name] = fn; }, webpackJsonp: { push(bundle) {
         bundle[1]["control-metal-settings"]({}, {}, path => names[path.split("/").pop()] || {default: class {}});
     } } },
     XMLHttpRequest: class {
@@ -103,7 +104,9 @@ const spin = page.rows.find(row => row.property && row.property.m_strNameLocID =
 assert.ok(spin);
 assert.equal(spin.property.m_bIsDisabled, false);
 engine.trigger("OnBoolControlCheatsPropertySet", spin.property.m_iPropertyID, true);
-assert.match(requests.shift().url, /\/cheats\/spin\/on$/);
+const spinRequest = requests.shift();
+assert.match(spinRequest.url, /\/cheats\/spin\/on$/);
+spinRequest.reply(200, JSON.stringify(enabled));
 console.log("Steam pre-checkpoint weapon selection passed");
 const graphics = new Options();
 graphics.props.sectionType = "Graphics";
@@ -117,3 +120,29 @@ assert.ok(resolutions[0].label.includes("100%"));
 assert.ok(resolutions.some(m=>m.value==="3413x1440" && m.label.endsWith("(67%)")));
 assert.ok(resolutions.some(m=>m.value==="1707x720" && m.label.endsWith("(33%)")));
 console.log("Ultrawide render fractions passed");
+
+graphics.forceUpdate = () => {};
+function checkDisplay(panel, current, expected, refocus) {
+    if (refocus) listeners.focus();
+    const req = requests.shift();
+    assert.match(req.url, /\/state$/);
+    req.reply(200, JSON.stringify({panel}));
+    const mode = (w,h) => ({m_iResolutionX:w,m_iResolutionY:h});
+    const rows = graphics.renderProperty({m_strNameLocID:"MENU_OPTIONS_OUTPUT_RESOLUTION",
+        m_iPropertyID:11, m_value:mode(...current), m_vecPossibleValues:[
+            {m_value:mode(3413,1400)},{m_value:mode(2560,1080)}]},0);
+    for (const [aspect, width, height] of expected) {
+        assert.ok(rows[0].props.options.some(o => o.value === aspect));
+        engine.trigger("OnStringControlTrialPropertySet",80005,aspect);
+        assert.deepEqual(events.at(-1),["OnDisplayModeGraphicsPropertySet",11,width,height]);
+    }
+    return rows;
+}
+const ultrawide = [["Native",5120,2160],["21:9",5040,2160],["32:9",5120,1440],["4:3",2880,2160]];
+checkDisplay([5120,2160,0,0],[5120,2160],ultrawide,false);
+checkDisplay([5120,2160,0,0],[3413,1400],ultrawide,true);
+const laptop = checkDisplay([3024,1890,3024,1964],[3024,1890],[["4:3",2520,1890],["Native",3024,1890]],true);
+assert.ok(laptop[0].props.options.some(o => o.value === "Native (Full Height)"));
+const other = checkDisplay([3000,2000,0,0],[3000,2000],[["Native",3000,2000],["16:9",3000,1688]],true);
+assert.ok(!other[0].props.options.some(o => o.value === "Native (Full Height)"));
+console.log("Physical display fit, focus refresh, and camera-safe/full-height choices passed");
