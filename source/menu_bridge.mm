@@ -17,6 +17,7 @@ void reflectionUpscaling(bool);
 
 int menuFrameRate();
 NSString *panelInfo();
+void chooseFullscreenOutput(NSString *);
 bool requestFullHeight();
 bool fullHeightPending();
 void cancelFullHeight();
@@ -60,6 +61,18 @@ static void serveMenu(int client,const std::string& capability){
     auto device=MTLCreateSystemDefaultDevice();
     bool fgSupported=[MTLFXFrameInterpolatorDescriptor supportsDevice:device];
     bool match=route=="GET /"+capability+"/state";
+    const std::string outputPrefix="POST /"+capability+"/output/";
+    if(route.rfind(outputPrefix,0)==0){
+        auto choice=route.substr(outputPrefix.size());
+        auto x=choice.find('x');
+        bool valid=choice=="native";
+        if(x!=std::string::npos && x>=1 && x<=5 && choice.size()>x+1 && choice.size()-x-1<=5){
+            auto w=choice.substr(0,x), h=choice.substr(x+1);
+            valid=w.find_first_not_of("0123456789")==std::string::npos &&
+                h.find_first_not_of("0123456789")==std::string::npos && std::stoi(w)>0 && std::stoi(h)>0;
+        }
+        if(valid){chooseFullscreenOutput([NSString stringWithUTF8String:choice.c_str()]);match=true;}
+    }
     const std::string prefix="POST /"+capability+"/rate/";
     if(route.rfind(prefix,0)==0){
         auto digits=route.substr(prefix.size());

@@ -168,6 +168,8 @@
                     return;
                 }
                 if(state.heightPending){state.heightPending=false;send("height/off");}
+                var follows=selectedGroup==="Native" && state.panel && mode.w===state.panel[0] && mode.h===state.panel[1];
+                send("output/"+(follows?"native":mode.value));
                 trigger.call(engine,"OnDisplayModeGraphicsPropertySet",output.m_iPropertyID,mode.w,mode.h);
             }
             window.addEventListener("resize",function(){if(tab)send("state");});

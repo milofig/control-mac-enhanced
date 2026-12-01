@@ -135,6 +135,9 @@ function checkDisplay(panel, current, expected, refocus) {
         assert.ok(rows[0].props.options.some(o => o.value === aspect));
         engine.trigger("OnStringControlTrialPropertySet",80005,aspect);
         assert.deepEqual(events.at(-1),["OnDisplayModeGraphicsPropertySet",11,width,height]);
+        const selection = requests.shift();
+        assert.ok(selection.url.endsWith("/output/"+(aspect==="Native"?"native":width+"x"+height)));
+        selection.reply(200,JSON.stringify({panel}));
     }
     return rows;
 }

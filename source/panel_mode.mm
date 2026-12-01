@@ -1,6 +1,8 @@
 #import <AppKit/AppKit.h>
+#import <objc/runtime.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <IOKit/graphics/IOGraphicsTypes.h>
+#import <IOKit/IOKitLib.h>
 
 static NSWindow *gameWindow(){
     static __weak NSWindow *lastGameWindow;
@@ -26,6 +28,40 @@ static void refreshDisplayCap(){
 static bool usesCameraDisplay(NSScreen *s){
     return s && CGDisplayIsBuiltin([s.deviceDescription[@"NSScreenNumber"] unsignedIntValue]) && s.safeAreaInsets.top>0;
 }
+// Use an identified monitor's preferred base EDID timing only when a
+// matching unscaled mode exists. Some tiled/DisplayID monitors omit it.
+static NSSize preferredTiming(CGDirectDisplayID display,NSArray *modes){
+    unsigned vendor=CGDisplayVendorNumber(display),model=CGDisplayModelNumber(display),serial=CGDisplaySerialNumber(display);
+    if(!vendor || !model)return NSZeroSize;
+    NSSize found=NSZeroSize;
+    for(NSString *service in @[@"IOPortTransportStateDisplayPort",@"IOPortTransportStateHDMI",@"IODisplayConnect"]){
+        io_iterator_t it=0;
+        if(IOServiceGetMatchingServices(kIOMainPortDefault,IOServiceMatching(service.UTF8String),&it)!=KERN_SUCCESS)continue;
+        io_object_t obj;
+        while((obj=IOIteratorNext(it))){
+            id blob=CFBridgingRelease(IORegistryEntryCreateCFProperty(obj,CFSTR("EDID"),kCFAllocatorDefault,0));
+            if(!blob)blob=CFBridgingRelease(IORegistryEntryCreateCFProperty(obj,CFSTR("IODisplayEDID"),kCFAllocatorDefault,0));
+            IOObjectRelease(obj);
+            if(![blob isKindOfClass:NSData.class] || [blob length]<128)continue;
+            const uint8_t *b=(const uint8_t *)[blob bytes];
+            unsigned checksum=0;for(int i=0;i<128;++i)checksum+=b[i];
+            uint32_t idSerial;memcpy(&idSerial,b+12,4);
+            if(memcmp(b,"\x00\xff\xff\xff\xff\xff\xff\x00",8) || (checksum&255) ||
+               (unsigned)(b[8]*256+b[9])!=vendor || (unsigned)(b[10]+256*b[11])!=model ||
+               (serial && serial!=idSerial) || !(b[24]&2) || !(b[54]||b[55]))continue;
+            NSSize size=NSMakeSize(b[56]+((b[58]&240)<<4),b[59]+((b[61]&240)<<4));
+            if(found.width && !NSEqualSizes(size,found)){IOObjectRelease(it);return NSZeroSize;}
+            found=size;
+        }
+        IOObjectRelease(it);
+    }
+    for(id item in modes){
+        CGDisplayModeRef m=(__bridge CGDisplayModeRef)item;
+        if(CGDisplayModeGetWidth(m)==found.width && CGDisplayModeGetPixelWidth(m)==found.width &&
+           CGDisplayModeGetHeight(m)==found.height && CGDisplayModeGetPixelHeight(m)==found.height)return found;
+    }
+    return NSZeroSize;
+}
 static NSSize nativePanel(NSScreen *s, NSSize *physical=nullptr){
     if(!s)return NSZeroSize;
     auto display=[s.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
@@ -39,11 +75,12 @@ static NSSize nativePanel(NSScreen *s, NSSize *physical=nullptr){
             break;
         }
     }
+    if(pixels.width==0)pixels=preferredTiming(display,modes);
     if(pixels.width==0){
-        CGDisplayModeRef current=CGDisplayCopyDisplayMode(display);
-        if(!current)return NSZeroSize;
-        pixels=NSMakeSize(CGDisplayModeGetPixelWidth(current),CGDisplayModeGetPixelHeight(current));
-        CGDisplayModeRelease(current);
+        // A scaled desktop's backing surface is not a native timing. Keep the
+        // engine's current modes available until the panel can be identified.
+        if(physical)*physical=NSZeroSize;
+        return NSZeroSize;
     }
     NSSize screen=s.frame.size;
     if((pixels.width>pixels.height)!=(screen.width>screen.height))
@@ -62,6 +99,116 @@ static NSSize nativePanel(NSScreen *s, NSSize *physical=nullptr){
         pixels.height=best>0?best:limit;
     }
     return pixels;
+}
+// The supported app.dylib variants use only contentView.frame.size and
+// backingScaleFactor on the argument to postResizeEvent:fullscreen:.
+// The stock delegate still constructs and enqueues the engine event.
+@interface ControlResizeMetrics : NSObject
+@property(nonatomic) NSRect frame;
+@end
+@implementation ControlResizeMetrics
+-(id)contentView{return self;}
+-(CGFloat)backingScaleFactor{return 1;}
+@end
+
+static NSSize fullscreenResizePixels(NSSize backing,NSSize usable,NSSize physical,NSSize selected){
+    if(usable.width<=0 || usable.height<=0 ||
+       (backing.width<=physical.width && backing.height<=physical.height))return NSZeroSize;
+    if(NSEqualSizes(selected,physical) ||
+       (selected.width>0 && selected.height>0 && selected.width<=usable.width && selected.height<=usable.height))
+        return selected;
+    return usable;
+}
+static NSString *const outputKey=@"ControlFullscreenOutputChoice";
+void chooseFullscreenOutput(NSString *choice){
+    [NSUserDefaults.standardUserDefaults setObject:choice forKey:outputKey];
+}
+static NSDictionary *rendererSettings(){
+    NSURL *support=[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *file=[[support URLByAppendingPathComponent:NSBundle.mainBundle.bundleIdentifier] URLByAppendingPathComponent:@"renderer.ini"];
+    NSData *data=[NSData dataWithContentsOfURL:file];
+    id settings=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
+    return [settings isKindOfClass:NSDictionary.class]?settings:nil;
+}
+static NSSize selectedOutput(NSSize usable,NSSize physical){
+    if(usable.width<=0 || usable.height<=0)return NSZeroSize;
+    NSString *choice=[NSUserDefaults.standardUserDefaults stringForKey:outputKey];
+    if([choice isEqualToString:@"native"])return usable;
+    if([choice isEqualToString:@"full"])return physical;
+    NSArray *parts=[choice componentsSeparatedByString:@"x"];
+    if(parts.count!=2)return NSZeroSize;
+    NSSize size=NSMakeSize([parts[0] integerValue],[parts[1] integerValue]);
+    if(size.width<=0 || size.height<=0)return NSZeroSize;
+    CGFloat scale=MIN(1.,MIN(usable.width/size.width,usable.height/size.height));
+    return NSMakeSize(MAX(1,round(size.width*scale)),MAX(1,round(size.height*scale)));
+}
+static void installFullscreenResize(){
+    Class cls=NSClassFromString(@"WindowDelegate");
+    SEL sel=NSSelectorFromString(@"postResizeEvent:fullscreen:");
+    Method method=class_getInstanceMethod(cls,sel);
+    if(!method)return;
+    using PostResize=void(*)(id,SEL,id,BOOL);
+    PostResize original=(PostResize)method_getImplementation(method);
+    IMP replacement=imp_implementationWithBlock(^(id delegate,NSWindow *window,BOOL fullscreen){
+        if(fullscreen && NSThread.isMainThread && window.screen){
+            NSSize size=window.contentView.frame.size;
+            NSSize backing=NSMakeSize(size.width*window.backingScaleFactor,size.height*window.backingScaleFactor);
+            NSSize physical=NSZeroSize;
+            NSSize usable=nativePanel(window.screen,&physical);
+            NSSize chosen=selectedOutput(usable,physical);
+            if(chosen.width>0 || backing.width>physical.width || backing.height>physical.height){
+                NSSize target=chosen;
+                if(target.width<=0){
+                    NSDictionary *settings=rendererSettings();
+                    NSSize selected=NSMakeSize([settings[@"m_iOutputResolutionX"] intValue],[settings[@"m_iOutputResolutionY"] intValue]);
+                    target=fullscreenResizePixels(backing,usable,physical,selected);
+                }
+                if(target.width>0){
+                    ControlResizeMetrics *metrics=[ControlResizeMetrics new];
+                    metrics.frame=NSMakeRect(0,0,target.width,target.height);
+                    original(delegate,sel,metrics,fullscreen);
+                    return;
+                }
+            }
+        }
+        original(delegate,sel,window,fullscreen);
+    });
+    method_setImplementation(method,replacement);
+}
+// A display-mode or focus change can leave an oversized drawable without a
+// live-resize callback. Reuse the same engine resize event once things settle.
+static void checkFullscreenDrawable(){
+    static NSUInteger revision;
+    NSUInteger requested=++revision;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        if(requested!=revision || !NSApp.active)return;
+        NSWindow *w=gameWindow();
+        if(!w.screen || !w.isOnActiveSpace || !(w.styleMask & NSWindowStyleMaskFullScreen))return;
+        CAMetalLayer *layer=(id)w.contentView.layer;
+        if(![layer isKindOfClass:CAMetalLayer.class])return;
+        NSSize physical=NSZeroSize;
+        NSSize usable=nativePanel(w.screen,&physical);
+        if(physical.width<=0 || physical.height<=0)return;
+        if(![NSUserDefaults.standardUserDefaults stringForKey:outputKey]){
+            NSDictionary *settings=rendererSettings();
+            NSSize previous=NSMakeSize([settings[@"m_iOutputResolutionX"] intValue],[settings[@"m_iOutputResolutionY"] intValue]);
+            if([settings[@"m_eWindowMode"] intValue]==2 && previous.width>0 && previous.height>0){
+                if(NSEqualSizes(previous,usable) || previous.width>physical.width || previous.height>physical.height)
+                    chooseFullscreenOutput(@"native");
+                else if(NSEqualSizes(previous,physical))chooseFullscreenOutput(@"full");
+                else chooseFullscreenOutput([NSString stringWithFormat:@"%dx%d",(int)previous.width,(int)previous.height]);
+            }
+        }
+        CGSize actual=layer.drawableSize;
+        NSSize chosen=selectedOutput(usable,physical);
+        if(chosen.width>0 ? CGSizeEqualToSize(actual,chosen) : (actual.width<=physical.width && actual.height<=physical.height))return;
+        NSSize frame=w.contentView.frame.size;
+        if(chosen.width==0 && frame.width*w.backingScaleFactor<=physical.width && frame.height*w.backingScaleFactor<=physical.height)return;
+        SEL sel=NSSelectorFromString(@"postResizeEvent:fullscreen:");
+        id delegate=w.delegate;
+        if(![delegate isKindOfClass:NSClassFromString(@"WindowDelegate")] || ![delegate respondsToSelector:sel])return;
+        ((void(*)(id,SEL,id,BOOL))[delegate methodForSelector:sel])(delegate,sel,w,YES);
+    });
 }
 // The original window stays key and owns its native fullscreen Space. The
 // non-interactive host displays the same Metal view at its drawable's size.
@@ -179,7 +326,7 @@ bool requestFullHeight(){
         NSSize physical;nativePanel(screen,&physical);
         pending=@{@"display":screen.deviceDescription[@"NSScreenNumber"],@"w":@((int)physical.width),@"h":@((int)physical.height)};
     });
-    if(pending)[NSUserDefaults.standardUserDefaults setObject:pending forKey:pendingKey];
+    if(pending){[NSUserDefaults.standardUserDefaults setObject:pending forKey:pendingKey];chooseFullscreenOutput(@"full");}
     return pending!=nil;
 }
 static void applyPendingOutput(){
@@ -198,14 +345,18 @@ static void applyPendingOutput(){
     if([data writeToFile:path options:NSDataWritingAtomic error:nil])cancelFullHeight();
 }
 void installFullHeight(){
+    installFullscreenResize();
     applyPendingOutput();
     dispatch_async(dispatch_get_main_queue(),^{
         NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
         refreshDisplayCap();
+        checkFullscreenDrawable();
         for(NSString *event in @[NSWindowDidChangeScreenNotification, NSWindowDidBecomeMainNotification,
+                NSWindowDidChangeBackingPropertiesNotification,NSWindowDidEnterFullScreenNotification,
                 NSApplicationDidChangeScreenParametersNotification, NSApplicationDidBecomeActiveNotification]){
             [center addObserverForName:event object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
                 refreshDisplayCap();
+                checkFullscreenDrawable();
             }];
         }
         for(NSString *name in @[NSWindowWillExitFullScreenNotification,NSWindowWillCloseNotification,
@@ -237,7 +388,7 @@ NSString *panelInfo(){
         usable=nativePanel(w.screen,&full);
         if(getenv("CONTROL_HEIGHT_TRACE"))NSLog(@"Full-height menu window=%@ mask=%lu screen=%@ inset=%g usable=%@ physical=%@",w.class,w.styleMask,w.screen.localizedName,w.screen.safeAreaInsets.top,NSStringFromSize(usable),NSStringFromSize(full));
         if(!usesCameraDisplay(w.screen) || !(w.styleMask & NSWindowStyleMaskFullScreen))full=NSZeroSize;
-        if(usable.width>0 && usable.height>0){lastUsable=usable;lastFull=full;}
+        lastUsable=usable;lastFull=full;
     });
     return [NSString stringWithFormat:@"[%d,%d,%d,%d]",(int)usable.width,(int)usable.height,(int)full.width,(int)full.height];
 }
