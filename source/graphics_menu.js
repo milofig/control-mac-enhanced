@@ -3,7 +3,8 @@
     var state = {}, tab, cheatsTab, pending = [], busy = false, cheatRevision = 0;
     var cheatStates = {}, cheatMasterPending = false, cheatMasterFailed = false;
     function send(action) {
-        if (action.indexOf("rate/") === 0 && pending.length && pending[pending.length-1].indexOf("rate/") === 0)
+        if ((action.indexOf("rate/") === 0 || action.indexOf("grainStrength/") === 0) && pending.length &&
+            pending[pending.length-1].split("/")[0] === action.split("/")[0])
             pending.pop();
         if (action.indexOf("cheats/") === 0) ++cheatRevision;
         pending.push(action);
@@ -51,6 +52,8 @@
             var tr = require("./northlight/utils/translate.ts");
             var originalTranslate = tr.default;
             var labels = {
+                CONTROL_GRAIN_STRENGTH: "Grain Strength", CONTROL_GRAIN_SIZE: "Grain Size",
+                CONTROL_FINE: "Fine", CONTROL_MEDIUM: "Medium", CONTROL_COARSE: "Coarse",
                 CONTROL_FPS: "Enable In-Game HUD",
                 CONTROL_FPS_INFO: "Shows displayed FPS, average time between displayed frames, output resolution, and whether generated frames are reaching the display.",
                 CONTROL_ASPECT: "Aspect Ratio",
@@ -61,16 +64,16 @@
                 CONTROL_REMEMBER_RATE: "Remember refresh rate when reconnecting to this display",
                 CONTROL_REMEMBER_RATE_INFO: "Restore this display’s selected FPS cap when the game returns to it.",
                 CONTROL_RATE_INFO: "Caps the frame rate when VSync is enabled. The game can run below this limit.",
+                CONTROL_OUTPUT: "Display Resolution",
                 CONTROL_OUTPUT_INFO: "Sets the output resolution within the selected aspect ratio.",
                 CONTROL_MFX_REFLECTION: "RT Reflection Smoothing",
                 CONTROL_SMOOTH_NONE: "No Smoothing", CONTROL_SMOOTH_ONE: "1×", CONTROL_SMOOTH_TWO: "2×", CONTROL_SMOOTH_FOUR: "4×"
             };
             tr.default = function (key) { if(key==="CONTROL_RATE")return originalTranslate.call(this,"MENU_OPTIONS_FRAME_RATE");
-                if(key==="CONTROL_OUTPUT")return originalTranslate.call(this,"MENU_OPTIONS_OUTPUT_RESOLUTION");
                 return labels[key] || originalTranslate.apply(this, arguments); };
             var proto = options.default.prototype;
             var render = proto.renderProperty, unmount = proto.componentWillUnmount;
-            var ids = { fg: 80001, quality: 80003, rate: 80004, aspect: 80005, output: 80006, fps: 80007, renderSize: 80008, rememberRate: 80009 };
+            var ids = { fg: 80001, quality: 80003, rate: 80004, aspect: 80005, output: 80006, fps: 80007, renderSize: 80008, rememberRate: 80009, grain: 80010, grainStrength: 80011, grainSize: 80012 };
             function model(key, label, type, value) {
                 return {m_iPropertyID:ids[key], m_strNameLocID:label, m_eDataType:type, m_value:value};
             }
@@ -126,6 +129,7 @@
                         add(w,h,r.join(":"));
                     });
                     add(panel[0],panel[1],"Native");
+                    add(Math.round(panel[0]*0.75),Math.round(panel[1]*0.75),"Native");
                     add(panel[2],panel[3],"Native (Full Height)");
                 }
                 addMode(current[0],current[1]);
@@ -205,12 +209,23 @@
                 if (tab !== this) {tab = this; send("state");}
                 var names={
                     MENU_OPTIONS_OUTPUT_RESOLUTION:["CONTROL_ASPECT","CONTROL_OUTPUT"],
+                    MENU_OPTIONS_FILM_GRAIN:[p.m_strNameLocID,"CONTROL_GRAIN_STRENGTH","CONTROL_GRAIN_SIZE"],
                     MENU_OPTIONS_VSYNC:["CONTROL_MFX_FG",p.m_strNameLocID,"CONTROL_FPS"],
                     MENU_OPTIONS_RT_REFLECTION_QUALITY:[p.m_strNameLocID,"CONTROL_MFX_REFLECTION"],
                     MENU_OPTIONS_FRAME_RATE:syncProperty && syncProperty.m_value ? ["CONTROL_RATE","CONTROL_REMEMBER_RATE"] : [p.m_strNameLocID]
                 };
                 rowLabels.push.apply(rowLabels,names[p.m_strNameLocID] || [p.m_strNameLocID]);
                 switch (p.m_strNameLocID) {
+                case "MENU_OPTIONS_FILM_GRAIN":
+                    var strength=model("grainStrength","CONTROL_GRAIN_STRENGTH",types.DataType.INTEGER,state.grainStrength || 30);
+                    strength.m_minValue=1; strength.m_maxValue=100; strength.m_valueStep=1;
+                    var size=model("grainSize","CONTROL_GRAIN_SIZE",types.DataType.ENUM,state.grainSize || 1);
+                    strength.m_bIsDisabled=size.m_bIsDisabled=!state.grain;
+                    size.m_vecPossibleValues=["CONTROL_FINE","CONTROL_MEDIUM","CONTROL_COARSE"].map(function(label,i){
+                        return {m_value:i+1,m_strLabelLocID:label};
+                    });
+                    return [toggle("grain",p.m_strNameLocID),options.renderSlider(strength,types.OptionsEventType.Int,"ControlTrial"),
+                        options.renderChoices(size,types.OptionsEventType.Enum,true,"ControlTrial")];
                 case "MENU_OPTIONS_SSAA_METALFX":
                     upscaleProperty=p;
                     if(reportedUpscale!==!!p.m_value){reportedUpscale=!!p.m_value;send("upscaling/"+(reportedUpscale?"on":"off"));}
@@ -245,7 +260,7 @@
             };
             var trigger=engine.trigger;
             engine.on("ShowMenu",function(menu){
-                send(menu && menu.m_bIsPauseMenu ? "scene/off" : "scene/on");
+                send(menu && menu.m_bIsPauseMenu ? "scene/off" : "scene/menu");
             });
             engine.trigger=function(event,id,value){
                 if(event==="OnContinueGameClicked" || event==="OnNewGameClicked" || event==="OnResumeClicked")
@@ -272,6 +287,15 @@
                 if (event==="OnEnumControlTrialPropertySet" && id===ids.quality && reflection){
                     if([0,1,2,4].indexOf(value)>=0){state.smoothing=value;send("smoothing/"+value);}
                     return;
+                }
+                if ((event==="OnIntControlTrialPropertySet" && id===ids.grainStrength) ||
+                    (event==="OnEnumControlTrialPropertySet" && id===ids.grainSize)){
+                    var grainKey=id===ids.grainSize?"grainSize":"grainStrength";
+                    if(state.grain){state[grainKey]=value;send(grainKey+"/"+value);}
+                    return;
+                }
+                if (event==="OnBoolControlTrialPropertySet" && id===ids.grain){
+                    state.grain=!!value;send("grain/"+(value?"on":"off"));return;
                 }
                 if (event==="OnIntControlTrialPropertySet" && id===ids.rate){
                     state.rate=Math.min(state.maxRate,Math.max(Math.min(30,state.maxRate),Math.round(value)));

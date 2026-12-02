@@ -108,47 +108,51 @@ def install_in_trial(stock, trial, script):
     raise ValueError("Menu entry missing")
 
 
-def install_store_hud(stock, trial, script):
-    """Add the gameplay visibility signal to the private App Store HUD package."""
+def install_store_page(stock, trial, page, script):
+    """Insert the script into a pinned UI resource in the private App Store overlay."""
     import zlib
+    expected = {"hud": "b92a086ef8ad4eace5eddb41e194b6d9df37eb05b1da9c739716e58c8834c899",
+                "splash": "b2d660d526362d69f08ab9d6e1dbbdcd41ef6d2b258466791fd752bfe832c867"}[page]
+    name = page.encode()
+    resource = name + b".ui\0"
     prefix = "ep100-000-generic-000"
     ix, pack = (trial / (prefix + ext) for ext in (".bin", ".rmdp"))
     if any(p.samefile(stock / p.name) for p in (ix, pack)):
-        raise ValueError("HUD requires a private launch overlay")
+        raise ValueError("UI resource requires a private launch overlay")
     index = bytearray(ix.read_bytes())
     version, dirs, count = struct.unpack_from("<III", index, 1)
     if index[0] or version != 9:
-        raise ValueError("Unexpected HUD index")
+        raise ValueError("Unexpected UI resource index")
     start = 153 + DIRECTORY.size * dirs
     names = start + ENTRY.size * count + DIRECTORY.size
     with pack.open("r+b") as f:
         for i in range(count):
             pos = start + i * ENTRY.size
             row = list(ENTRY.unpack_from(index, pos))
-            if index[names+row[4]:names+row[4]+7] != b"hud.ui\0":
+            if not index.startswith(resource,names+row[4]):
                 continue
             f.seek(row[5])
-            hud = bytearray(f.read(row[6]))
-            if hashlib.sha256(hud).hexdigest() != "b92a086ef8ad4eace5eddb41e194b6d9df37eb05b1da9c739716e58c8834c899":
+            body = bytearray(f.read(row[6]))
+            if hashlib.sha256(body).hexdigest() != expected:
                 continue
-            blob = hud.index(b"<!DOCTYPE html>")
+            blob = body.index(b"<!DOCTYPE html>")
             # The three stored byte ranges are HTML, the JS bundle and CSS.
             # Remaining external image entries have zero embedded bytes.
-            for filename, delta in ((b"hud.html", 8), (b"hud.bundle.js", 0), (b"hud.css", 0)):
-                entry = hud.rindex(b"uiresources/p7/"+filename, 0, blob)
-                offset = hud.index(b"\xff"*8 + b"?\xb3M\xd3", entry, entry+100) + 12 + delta
-                value, = struct.unpack_from("<Q", hud, offset)
-                struct.pack_into("<Q", hud, offset, value + len(script))
+            for filename, delta in ((name+b".html", 8), (name+b".bundle.js", 0), (name+b".css", 0)):
+                entry = body.rindex(b"uiresources/p7/"+filename, 0, blob)
+                offset = body.index(b"\xff"*8 + b"?\xb3M\xd3", entry, entry+100) + 12 + delta
+                value, = struct.unpack_from("<Q", body, offset)
+                struct.pack_into("<Q", body, offset, value + len(script))
             for offset in (8, blob-4):
-                value, = struct.unpack_from("<I", hud, offset)
-                struct.pack_into("<I", hud, offset, value + len(script))
-            at = hud.index(b"</body>", blob)
-            hud[at:at] = script
+                value, = struct.unpack_from("<I", body, offset)
+                struct.pack_into("<I", body, offset, value + len(script))
+            at = body.index(b"</body>", blob)
+            body[at:at] = script
             end = (f.seek(0, 2)+31) & ~31
             f.seek(end)
-            f.write(hud)
-            row[5:8] = end, len(hud), zlib.crc32(hud)
+            f.write(body)
+            row[5:8] = end, len(body), zlib.crc32(body)
             ENTRY.pack_into(index, pos, *row)
             ix.write_bytes(index)
             return
-    raise ValueError("Unsupported App Store HUD resource")
+    raise ValueError("Unsupported App Store UI resource")

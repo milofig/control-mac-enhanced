@@ -14,9 +14,18 @@ static NSWindow *gameWindow(){
     }
     return lastGameWindow;
 }
+#include <atomic>
+static std::atomic<double> scanPeriod{0};
+static std::atomic<int> adaptiveFloor{0};
+int adaptiveRefreshFloor(){return adaptiveFloor.load();}
+double fixedRefreshPeriod(){return scanPeriod.load();}
 void updateDisplayCap(NSString *,int);
 static void refreshDisplayCap(){
     NSScreen *screen=gameWindow().screen;
+    const double shortest=screen.minimumRefreshInterval;
+    const double longest=screen.maximumRefreshInterval;
+    adaptiveFloor.store(longest>shortest && shortest>0 ? (int)std::lround(1./longest) : 0);
+    scanPeriod.store(shortest>0 && fabs(screen.maximumRefreshInterval-shortest)<.000001 ? shortest : 0);
     if(!screen)return;
     CGDirectDisplayID display=[screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
     CFUUIDRef uuid=CGDisplayCreateUUIDFromDisplayID(display);
@@ -120,8 +129,12 @@ static NSSize fullscreenResizePixels(NSSize backing,NSSize usable,NSSize physica
     return usable;
 }
 static NSString *const outputKey=@"ControlFullscreenOutputChoice";
+static void refreshOutputBacking();
 void chooseFullscreenOutput(NSString *choice){
+    if([[NSUserDefaults.standardUserDefaults stringForKey:outputKey] isEqual:choice])return;
     [NSUserDefaults.standardUserDefaults setObject:choice forKey:outputKey];
+    if([NSUserDefaults.standardUserDefaults boolForKey:@"ControlPreferDirectPresent"])
+        dispatch_async(dispatch_get_main_queue(),^{refreshOutputBacking();});
 }
 static NSDictionary *rendererSettings(){
     NSURL *support=[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
@@ -344,11 +357,121 @@ static void applyPendingOutput(){
     data=[NSJSONSerialization dataWithJSONObject:config options:NSJSONWritingPrettyPrinted error:nil];
     if([data writeToFile:path options:NSDataWritingAtomic error:nil])cancelFullHeight();
 }
+// Use a native-sized desktop backing surface only while the game owns its
+// fullscreen Space. Keep the user's original display mode for focus return.
+static CGDirectDisplayID leasedDisplay;
+static CGDisplayModeRef desktopMode;
+static int32_t leasedModeID;
+
+static void restoreDesktop(){
+    if(!desktopMode)return;
+    CGDisplayModeRef current=CGDisplayCopyDisplayMode(leasedDisplay);
+    if(current && CGDisplayModeGetIODisplayModeID(current)==leasedModeID)
+        CGDisplaySetDisplayMode(leasedDisplay,desktopMode,nullptr);
+    if(current)CGDisplayModeRelease(current);
+    CGDisplayModeRelease(desktopMode);desktopMode=nullptr;
+}
+static bool hasAdaptiveRefresh(NSScreen *screen){
+    return screen.minimumRefreshInterval>0 && screen.maximumRefreshInterval-screen.minimumRefreshInterval>.000001;
+}
+static void enterNativeBacking(){
+    NSWindow *w=gameWindow();
+    if(!NSApp.active || !w.keyWindow || !w.onActiveSpace || !(w.styleMask&NSWindowStyleMaskFullScreen))return;
+    NSScreen *s=w.screen;
+    CGDirectDisplayID display=[s.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+    if(desktopMode && leasedDisplay!=display)restoreDesktop();
+    if(!s || desktopMode || !CGDisplayIsOnline(display))return;
+    NSSize panel=NSZeroSize;
+    NSSize usable=nativePanel(s,&panel);
+    NSSize chosen=selectedOutput(usable,panel);
+    CGDisplayModeRef old=CGDisplayCopyDisplayMode(display);
+    if(!old)return;
+    if(panel.width<=0){
+        CGDisplayModeRelease(old);return;
+    }
+    NSDictionary *opts=@{(__bridge NSString*)kCGDisplayShowDuplicateLowResolutionModes:@YES};
+    NSArray *modes=CFBridgingRelease(CGDisplayCopyAllDisplayModes(display,(__bridge CFDictionaryRef)opts));
+    // macOS exposes fixed and adaptive timings with identical pixel counts and Hz.
+    // Remember rejected candidates per desktop configuration for this session.
+    static NSMutableDictionary<NSString *,NSMutableSet<NSNumber *> *> *rejected=[NSMutableDictionary new];
+    const bool adaptive=hasAdaptiveRefresh(s);
+    NSString *key=[NSString stringWithFormat:@"%u/%d/%d",display,CGDisplayModeGetIODisplayModeID(old),adaptive];
+    NSMutableSet *failed=rejected[key];
+    if(!failed){failed=[NSMutableSet new];rejected[key]=failed;}
+    CGDisplayModeRef best=nullptr;
+    double distance=INFINITY;
+    // Keep the panel aspect for scanout. Other ratios retain the game’s letterboxing.
+    bool sameAspect=chosen.width>0 && fabs(chosen.width*panel.height/panel.width-chosen.height)<=1;
+    for(id item in modes){
+        auto m=(__bridge CGDisplayModeRef)item;
+        double width=CGDisplayModeGetPixelWidth(m),height=CGDisplayModeGetPixelHeight(m);
+        bool exact=sameAspect && width==chosen.width && height==chosen.height;
+        bool native=(CGDisplayModeGetIOFlags(m)&kDisplayModeNativeFlag) && width==panel.width && height==panel.height;
+        if((!exact && !native) ||
+           !CGDisplayModeIsUsableForDesktopGUI(m) ||
+           fabs(CGDisplayModeGetRefreshRate(m)-CGDisplayModeGetRefreshRate(old))>.1)continue;
+        if([failed containsObject:@(CGDisplayModeGetIODisplayModeID(m))])continue;
+        const auto differentFlags=(CGDisplayModeGetIOFlags(m)^CGDisplayModeGetIOFlags(old)) & ~kDisplayModeNativeFlag;
+        double d=fabs((double)CGDisplayModeGetWidth(m)-CGDisplayModeGetWidth(old))+(differentFlags ? .25 : 0);
+        if(!exact && sameAspect)d+=1e7;
+        if(CGDisplayModeGetIODisplayModeID(m)==CGDisplayModeGetIODisplayModeID(old))d-=.1;
+        if(d<distance){best=m;distance=d;}
+    }
+    if(best && CGDisplayModeGetIODisplayModeID(best)==CGDisplayModeGetIODisplayModeID(old)){
+        CGDisplayModeRelease(old);return;
+    }
+    if(best && CGDisplaySetDisplayMode(display,best,nullptr)==kCGErrorSuccess){
+        desktopMode=old;leasedDisplay=display;leasedModeID=CGDisplayModeGetIODisplayModeID(best);
+        const int32_t candidate=leasedModeID;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            if(!desktopMode || leasedDisplay!=display || leasedModeID!=candidate)return;
+            NSScreen *current=gameWindow().screen;
+            if([current.deviceDescription[@"NSScreenNumber"] unsignedIntValue]!=display)return;
+            if(hasAdaptiveRefresh(current)==adaptive)return;
+            [failed addObject:@(candidate)];
+            restoreDesktop();
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                enterNativeBacking();
+            });
+        });
+    }else CGDisplayModeRelease(old);
+}
+static void scheduleNativeBacking(){
+    static unsigned revision;
+    unsigned ticket=++revision;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,650*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        if(ticket==revision && controlWindowSettled())enterNativeBacking();
+    });
+}
+static void refreshOutputBacking(){
+    restoreDesktop();
+    scheduleNativeBacking();
+}
+static void observeNativeBacking(NSNotificationCenter *center){
+    if(![NSUserDefaults.standardUserDefaults boolForKey:@"ControlPreferDirectPresent"])return;
+    for(NSString *event in @[NSApplicationDidBecomeActiveNotification,NSWindowDidBecomeKeyNotification,
+                              NSWindowDidEnterFullScreenNotification,NSWindowDidChangeScreenNotification]){
+        [center addObserverForName:event object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+            scheduleNativeBacking();
+        }];
+    }
+    for(NSString *event in @[NSApplicationDidResignActiveNotification,NSApplicationWillTerminateNotification,
+                              NSWindowWillExitFullScreenNotification,NSWindowWillCloseNotification]){
+        [center addObserverForName:event object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){
+            if(![n.object isKindOfClass:NSWindow.class] || n.object==gameWindow())restoreDesktop();
+        }];
+    }
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){scheduleNativeBacking();}];
+    scheduleNativeBacking();
+}
+
 void installFullHeight(){
     installFullscreenResize();
     applyPendingOutput();
     dispatch_async(dispatch_get_main_queue(),^{
         NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+        observeNativeBacking(center);
         refreshDisplayCap();
         checkFullscreenDrawable();
         for(NSString *event in @[NSWindowDidChangeScreenNotification, NSWindowDidBecomeMainNotification,

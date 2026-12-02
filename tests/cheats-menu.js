@@ -131,6 +131,17 @@ function checkDisplay(panel, current, expected, refocus) {
     const rows = graphics.renderProperty({m_strNameLocID:"MENU_OPTIONS_OUTPUT_RESOLUTION",
         m_iPropertyID:11, m_value:mode(...current), m_vecPossibleValues:[
             {m_value:mode(3413,1400)},{m_value:mode(2560,1080)}]},0);
+    if (rows[0].props.initialValue.value === "Native") {
+        const target = panel.slice(0,2).map(n => Math.round(n*0.75));
+        const key = target.join("x");
+        assert.equal(names["translate.ts"].default(rows[1].props.label),"Display Resolution");
+        assert.equal(rows[1].props.options.filter(o => o.value === key).length,1);
+        engine.trigger("OnStringControlTrialPropertySet",80006,key);
+        assert.deepEqual(events.at(-1),["OnDisplayModeGraphicsPropertySet",11,...target]);
+        const change = requests.shift();
+        assert.ok(change.url.endsWith("/output/"+key));
+        change.reply(200,JSON.stringify({panel}));
+    }
     for (const [aspect, width, height] of expected) {
         assert.ok(rows[0].props.options.some(o => o.value === aspect));
         engine.trigger("OnStringControlTrialPropertySet",80005,aspect);
@@ -149,3 +160,27 @@ assert.ok(laptop[0].props.options.some(o => o.value === "Native (Full Height)"))
 const other = checkDisplay([3000,2000,0,0],[3000,2000],[["Native",3000,2000],["16:9",3000,1688]],true);
 assert.ok(!other[0].props.options.some(o => o.value === "Native (Full Height)"));
 console.log("Physical display fit, focus refresh, and camera-safe/full-height choices passed");
+
+options.renderChoices = property => ({property});
+const grainState = {grainSupported:true,grain:1,grainStrength:85,grainSize:3};
+listeners.focus();
+requests.shift().reply(200, JSON.stringify(grainState));
+function grainRows() {
+    return graphics.renderProperty({m_strNameLocID:"MENU_OPTIONS_FILM_GRAIN"},0).map(row=>row.property);
+}
+const [grainCheck, amount, diameter] = grainRows();
+assert.equal(grainCheck.m_value,true);
+assert.deepEqual([amount.m_minValue,amount.m_maxValue,amount.m_valueStep,amount.m_value],[1,100,1,85]);
+assert.deepEqual(Array.from(diameter.m_vecPossibleValues,x=>names["translate.ts"].default(x.m_strLabelLocID)),["Fine","Medium","Coarse"]);
+for (const [event,id,value,path] of [
+    ["Int",amount.m_iPropertyID,100,"grainStrength/100"],
+    ["Enum",diameter.m_iPropertyID,2,"grainSize/2"],
+    ["Bool",grainCheck.m_iPropertyID,false,"grain/off"]
+]) {
+    engine.trigger("On"+event+"ControlTrialPropertySet",id,value);
+    const req=requests.shift();
+    assert.ok(req.url.endsWith("/"+path));
+    req.reply(200,JSON.stringify({...grainState,grain:event!=="Bool"}));
+}
+assert.ok(grainRows().slice(1).every(p=>p.m_bIsDisabled));
+console.log("Film Grain toggle, strength, size and disabled state passed");

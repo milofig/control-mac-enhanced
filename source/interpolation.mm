@@ -6,7 +6,9 @@
 #import <objc/runtime.h>
 #include <cmath>
 #include <chrono>
+#include <mach/mach_time.h>
 #include <thread>
+void encodeGrain(id<MTLCommandBuffer>,id<CAMetalDrawable>);
 bool readProjection(simd_double4x4 *);
 
 NSArray<id<MTLComputePipelineState>> *makeHudPipelines(id<MTLDevice>);
@@ -192,8 +194,71 @@ void notifyEngineSurface(id,id<MTLDrawable>);
 // The game submits complete images. A serial presenter owns the display layer
 // and recycles a surface as soon as each individual presentation is confirmed.
 int syncTarget();
+double fixedRefreshPeriod();
+int adaptiveRefreshFloor();
+int displayMaximumRate();
+int scenePresentationRate();
+namespace {
+std::mutex cadenceLock;
+AdaptiveCadenceTrial cadence;
+unsigned cadenceEpoch;
+int cadenceCap, cadenceFloor, cadenceMax;
+
+void observeCadence(unsigned session,int cap,double target,double shown){
+    const int floor=adaptiveRefreshFloor(), maximum=displayMaximumRate();
+    if(floor<=0 || cap<=floor || cap>maximum/2 || shown<=0 ||
+       epoch.load()!=session || scenePresentationRate()!=cap)return;
+    std::lock_guard<std::mutex> guard(cadenceLock);
+    if(session!=cadenceEpoch || cap!=cadenceCap || floor!=cadenceFloor || maximum!=cadenceMax){
+        cadence={}; cadenceEpoch=session; cadenceCap=cap; cadenceFloor=floor; cadenceMax=maximum;
+    }
+    const bool before=cadence.repeats;
+    cadence.observe(target,shown,1./cap);
+    if(before!=cadence.repeats && getenv("CONTROL_TRACK_DEADLINE"))
+        fprintf(stderr,"CONTROL_CADENCE cap=%d repeat=%d baseline_ms=%.3f\n",cap,cadence.repeats,1000*cadence.baseline);
+}
+}
+static int duplicateCap();
+static void repeatAt(id<MTLCommandBuffer>,id<CAMetalDrawable>,double,int);
+namespace {
+// Use presented pairs to correct a persistent difference between the two
+// half-intervals. Never feed this offset into the clock for the next pair.
+struct PairPhase {
+    std::mutex mutex;
+    unsigned session = 0;
+    int cap = 0;
+    int samples = 0;
+    double errorSum = 0;
+    double offset = 0;
+
+    double forPair(unsigned currentSession, int eligibleCap){
+        std::lock_guard<std::mutex> guard(mutex);
+        if(session != currentSession || cap != eligibleCap){
+            session = currentSession;
+            cap = eligibleCap;
+            samples = 0;
+            errorSum = offset = 0;
+        }
+        return offset;
+    }
+
+    void observe(unsigned observedSession, int observedCap, double error){
+        std::lock_guard<std::mutex> guard(mutex);
+        if(!cap || cap != observedCap || session != observedSession ||
+           !std::isfinite(error) || std::abs(error) > .2 / cap)return;
+        errorSum += error;
+        if(++samples < 12)return;
+        const double average = errorSum / samples;
+        if(std::abs(average) > .00015)
+            offset = std::clamp(offset - .6 * average, -.0015, .0015);
+        samples = 0;
+        errorSum = 0;
+    }
+} pairPhase;
+}
 static bool enqueuePair(id<MTLCommandBuffer> cb,id<CAMetalDrawable> engine,id<MTLTexture> interpolation,double interval,double framePeriod,NSUInteger n){
-    static dispatch_queue_t presenter=dispatch_queue_create("Control MetalFX display",DISPATCH_QUEUE_SERIAL);
+    static dispatch_queue_t presenter=dispatch_queue_create("Control MetalFX display",
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INTERACTIVE,0));
     static dispatch_semaphore_t slots=dispatch_semaphore_create(2);
     if(dispatch_semaphore_wait(slots,dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC)))return false;
     auto generated=renderSurface(engine.layer);
@@ -212,19 +277,52 @@ static bool enqueuePair(id<MTLCommandBuffer> cb,id<CAMetalDrawable> engine,id<MT
             // An uncapped game can request immediate presentation on a synchronized layer.
             // Only an unsynchronized display layer needs CPU-side spacing.
             const bool synchronized=engine.layer.displaySyncEnabled;
-            const bool independentlyPaced=!synchronized;
+            const int cap=syncTarget();
+            const bool independentlyPaced=!synchronized && cap<=0;
             const double minimum=synchronized ? fmax(interval,.001) : interval;
             if(getenv("CONTROL_METALFX_PACING") && (n==100 || n==600))
-                NSLog(@"[ControlMetalFX] pacing sample %lu sync=%d requested=%.5f independent=%d",n,synchronized,interval,independentlyPaced);
+                NSLog(@"[ControlMetalFX] pacing sample %lu sync=%d cap=%d requested=%.5f independent=%d",n,synchronized,cap,interval,independentlyPaced);
             const auto secondDeadline=std::chrono::steady_clock::now()+std::chrono::duration<double>(fmin(.035,fmax(.002,framePeriod*.5)));
 
             // Assign display deadlines on this serial queue. A late render starts a
             // fresh interval instead of trying to catch up with a burst of frames.
             static double lastDeadline=0;
-            const int cap=synchronized?syncTarget():0;
+            static std::atomic<double> lastShown{0};
+            static double spacing=0;
+            static unsigned previousSession=0;
+            static int previousCap=0;
+            const double now=CACurrentMediaTime();
+            if(previousSession!=session || previousCap!=cap || now-lastDeadline>.20){
+                // A pause or first-frame stall is not a gameplay throughput sample.
+                spacing=cap>0 ? 1./cap : std::clamp(framePeriod*.5,.002,.050);
+                lastDeadline=0;
+            }
+            previousSession=session;
+            previousCap=cap;
+            const bool adaptive=cap>0 && adaptiveRefreshFloor()>0;
+            if(cap>0){
+                // The completion interval includes our own throttling. Adjust to
+                // actual missed slots instead, and gradually recover headroom.
+                spacing=nextPairSpacing(now,lastDeadline,spacing,1./cap,adaptive);
+            }
+            // A ready image still needs time to reach the adaptive display scheduler.
+            // Reserve the same handoff window for real, generated and repeated images.
+            const double handoffLead=displayHandoffLead(spacing,adaptive);
+            const double first=pairStartTime(now+handoffLead,lastDeadline,spacing);
+            const int floor=adaptiveRefreshFloor();
+            const int maximum=displayMaximumRate();
+            // Repeats can put the physical scanout inside the adaptive range
+            // even when the rate of distinct images falls below it.
+            const bool balancePair=adaptive && (cap>=floor || canDoublePresent(cap,floor,maximum)) &&
+                cap<.9*maximum && spacing<1.02/cap;
+            const double pairOffset=pairPhase.forPair(session,balancePair ? cap : 0);
+            const double idealSpacing=spacing;
             auto visible=dispatch_group_create();
             __block double generatedTime=0, renderedTime=0;
-            for(unsigned i=0;i<2;i++){
+            // Return temporary references to the display pool before acquiring
+            // the next image. A pair with repeats needs four presentations on
+            // a layer with only three physical drawables.
+            for(unsigned i=0;i<2;i++) @autoreleasepool {
                 if(i && independentlyPaced){
                     // Immediate presents can supersede one another even after the GPU copies finish.
                     dispatch_group_wait(visible,dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC));
@@ -232,26 +330,124 @@ static bool enqueuePair(id<MTLCommandBuffer> cb,id<CAMetalDrawable> engine,id<MT
                 }
                 if(session!=epoch.load() || !gameplayPresentation()){both=false;break;}
                 auto texture=i?engine.texture:generated.texture;
+                const double logical=first+i*spacing;
+                const double planned=logical+(i ? pairOffset : 0);
+                const double tick=fixedRefreshPeriod();
+                const double anchor=lastShown.load();
+                const bool fixed=tick>0 && tick<.05 && anchor>0 && fabs(planned-anchor)<.15;
+                // Keep fractional-rate accumulation on the continuous clock. Only
+                // the handoff to a fixed-rate display is aligned to its scanouts.
+                const double slot=fixed ? anchor+std::ceil((planned-anchor)/tick)*tick : planned;
+                const double displayTime=fixed ? slot+tick*.5 : planned;
+                const double previousSlot=fixed ? anchor+std::ceil((lastDeadline-anchor)/tick)*tick : 0;
+                const bool useHold=fixed && spacing>tick*1.5 && lastDeadline>0 && slot>previousSlot &&
+                    slot-previousSlot<=spacing+tick;
                 auto surface=physicalSurface(engine.layer);
                 if(!surface || texture.width!=surface.texture.width || texture.height!=surface.texture.height || texture.pixelFormat!=surface.texture.pixelFormat){both=false;continue;}
-                auto copyCB=[queue commandBuffer];auto blit=[copyCB blitCommandEncoder];copy(blit,texture,surface.texture);[blit endEncoding];
+                auto copyCB=[queue commandBuffer];
+                id<CAMetalDrawable> repeatSource=nil;
+                if(cap>0 && duplicateCap()==cap){
+                    // The generated snapshot is private to this pair. Grain it once
+                    // and keep it alive until both physical copies finish.
+                    repeatSource=i ? renderSurface(engine.layer) : generated;
+                }
+                if(repeatSource){
+                    if(i){
+                        auto snapshot=[copyCB blitCommandEncoder];
+                        copy(snapshot,texture,repeatSource.texture);
+                        [snapshot endEncoding];
+                    }
+                    encodeGrain(copyCB,repeatSource);
+                    texture=repeatSource.texture;
+                }
+                auto blit=[copyCB blitCommandEncoder];
+                copy(blit,texture,surface.texture);
+                [blit endEncoding];
+                if(!repeatSource)encodeGrain(copyCB,surface);
+                if(cap>0){
+                    // Finish the blit early. A Metal scheduled callback can fire well
+                    // before scanout, allowing two ready frames to bunch together.
+                    auto copied=dispatch_semaphore_create(0);
+                    [copyCB addCompletedHandler:^(id<MTLCommandBuffer> done){dispatch_semaphore_signal(copied);}];
+                    [copyCB commit];
+                    if(dispatch_semaphore_wait(copied,dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC)) ||
+                       copyCB.status!=MTLCommandBufferStatusCompleted){both=false;break;}
+                    double wait=slot-CACurrentMediaTime()-(useHold ? spacing : fixed ? tick*1.5 : handoffLead>0 ? handoffLead : .001);
+                    if(wait>0){
+                        static const mach_timebase_info_data_t timer=[]{
+                            mach_timebase_info_data_t info;
+                            mach_timebase_info(&info);
+                            return info;
+                        }();
+                        const auto ticks=static_cast<uint64_t>(std::min(wait,2*spacing)*1e9*timer.denom/timer.numer);
+                        mach_wait_until(mach_absolute_time()+ticks);
+                    }
+                    if(session!=epoch.load() || !gameplayPresentation()){both=false;break;}
+                }
+                const double submitted=CACurrentMediaTime();
+                if(getenv("CONTROL_TRACK_DEADLINE"))
+                    fprintf(stderr,"CONTROL_PAIR_SUBMIT %.7f %.7f %.7f %u\n",planned,copyCB.GPUEndTime,submitted,i);
                 dispatch_group_enter(visible);
                 [surface addPresentedHandler:^(id<MTLDrawable> drawable){
                     const double t=drawable.presentedTime;
+                    // A phase correction changes the handoff time within one pair.
+                    // The repeat controller measures delivery against the game cadence.
+                    observeCadence(session,cap,logical,t);
+                    if(t>0 && session==epoch.load())lastShown.store(t);
                     if(i)renderedTime=t;else generatedTime=t;
+                    if(getenv("CONTROL_TRACK_DEADLINE"))fprintf(stderr,"CONTROL_PAIR_FRAME %.7f %.7f %u\n",planned,t,i);
                     if(i)notifyEngineSurface(engine,drawable);
-                    if(getenv("CONTROL_METALFX_PACING"))NSLog(@"[ControlMetalFX] %@ %lu shown %.6f",i?@"rendered":@"generated",n,t);
+                    if(getenv("CONTROL_METALFX_PACING"))NSLog(@"[ControlMetalFX] %@ %lu shown %.6f planned %.6f submitted %.6f",i?@"rendered":@"generated",n,t,planned,submitted);
                     dispatch_group_leave(visible);
                 }];
-                double deadline=0;
-                if(cap>0){deadline=std::max(CACurrentMediaTime(),std::min(lastDeadline,CACurrentMediaTime()+1.0/cap)+1.0/cap);lastDeadline=deadline;}
-                else lastDeadline=0;
-                [copyCB addScheduledHandler:^(id<MTLCommandBuffer> scheduled){if(deadline>0)[surface presentAtTime:deadline];else if(minimum>0)[surface presentAfterMinimumDuration:minimum];else [surface present];}];[copyCB commit];
+                if(cap>0){
+                    lastDeadline=logical;
+                    if(useHold)[surface presentAfterMinimumDuration:slot-previousSlot-.25*tick];
+                    else [surface presentAtTime:displayTime];
+                    if(repeatSource && session==epoch.load()){
+                        const double repeatTime=displayTime+.5/cap;
+                        auto layer=engine.layer;
+                        id<CAMetalDrawable> d=((id(*)(id,SEL))acquireDrawable)(layer,@selector(nextDrawable));
+                        if(d && d.texture.width==repeatSource.texture.width && d.texture.height==repeatSource.texture.height &&
+                           d.texture.pixelFormat==repeatSource.texture.pixelFormat && CACurrentMediaTime()<repeatTime){
+                            auto repeatCB=[queue commandBuffer];auto encoder=[repeatCB blitCommandEncoder];
+                            copy(encoder,repeatSource.texture,d.texture);[encoder endEncoding];
+                            auto ready=dispatch_semaphore_create(0);
+                            [repeatCB addCompletedHandler:^(id<MTLCommandBuffer> completed){
+                                (void)repeatSource.texture;
+                                dispatch_semaphore_signal(ready);
+                            }];
+                            [repeatCB commit];
+                            if(!dispatch_semaphore_wait(ready,dispatch_time(DISPATCH_TIME_NOW,50*NSEC_PER_MSEC)) &&
+                               repeatCB.status==MTLCommandBufferStatusCompleted && session==epoch.load() && gameplayPresentation()){
+                                const double delay=repeatTime-CACurrentMediaTime()-handoffLead;
+                                if(delay>0)std::this_thread::sleep_for(std::chrono::duration<double>(std::min(delay,.5/cap)));
+                                if(session==epoch.load() && duplicateCap()==cap){
+                                    if(getenv("CONTROL_TRACK_DEADLINE"))[d addPresentedHandler:^(id<MTLDrawable> shown){
+                                        fprintf(stderr,"CONTROL_REPEAT %.7f %.7f\n",repeatTime,shown.presentedTime);
+                                    }];
+                                    if(getenv("CONTROL_TRACK_DEADLINE"))
+                                        fprintf(stderr,"CONTROL_REPEAT_SUBMIT %.7f %.7f %.7f\n",repeatTime,repeatCB.GPUEndTime,CACurrentMediaTime());
+                                    [d presentAtTime:repeatTime];
+                                }
+                            }
+                        }
+                    }
+                }else{
+                    lastDeadline=0;
+                    [copyCB addScheduledHandler:^(id<MTLCommandBuffer> scheduled){
+                        if(minimum>0)[surface presentAfterMinimumDuration:minimum];
+                        else [surface present];
+                    }];
+                    [copyCB commit];
+                }
             }
             if(cap>0){
                 // Return the slot only after presentation, but let the next pair
                 // enter the GPU queue before this pair leaves the display.
                 dispatch_group_notify(visible,dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE,0),^{
+                    if(balancePair && both && session==epoch.load() && renderedTime>generatedTime && generatedTime>0)
+                        pairPhase.observe(session,cap,renderedTime-generatedTime-idealSpacing);
                     countPair(session,both && renderedTime>generatedTime && generatedTime>0);
                     dispatch_semaphore_signal(slots);
                 });
@@ -380,16 +576,17 @@ int scenePresentationRate();
 @end
 @implementation ControlFrameTimeline
 @end
-static char timelineKey;
-static double scenePresentationTime(id<MTLDrawable> drawable){
+static char timelineKey,sceneLayerKey;
+static double scenePresentationTime(id<MTLDrawable> drawable, id<MTLCommandBuffer> cb){
     if(![drawable conformsToProtocol:@protocol(CAMetalDrawable)])return 0;
     auto surface=(id<CAMetalDrawable>)drawable;
     CAMetalLayer *layer=surface.layer;
-    const int cap=layer.displaySyncEnabled ? scenePresentationRate() : 0;
+    const int cap=scenePresentationRate();
     if(cap<=0){
         objc_setAssociatedObject(layer,&timelineKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return 0;
     }
+    if(!objc_getAssociatedObject(layer,&sceneLayerKey))objc_setAssociatedObject(layer,&sceneLayerKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     // Only three timed drawables may await presentation across all game layers.
     // A missing callback takes the native immediate path after a bounded wait.
     static dispatch_semaphore_t slots=dispatch_semaphore_create(3);
@@ -406,7 +603,7 @@ static double scenePresentationTime(id<MTLDrawable> drawable){
             objc_setAssociatedObject(layer,&timelineKey,clock,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         const double previous=(clock->rate==cap && clock->session==generation) ? clock->target : 0;
-        wait=std::clamp(previous+period-now-2*period,0.0,period);
+        wait=std::clamp(previous-now,0.0,period);
         if(NSThread.isMainThread)wait=0;
         target=frameDeadline(now+wait,previous,cap);
         clock->rate=cap;
@@ -419,12 +616,161 @@ static double scenePresentationTime(id<MTLDrawable> drawable){
         std::this_thread::sleep_for(std::chrono::duration<double>(wait));
     static const bool trace=getenv("CONTROL_TRACK_DEADLINE")!=nullptr;
     const double submitted=CACurrentMediaTime();
-    target=std::min(target,submitted+2*period);
+    target=std::min(target,submitted+period);
+    if(trace){
+        [cb addCompletedHandler:^(id<MTLCommandBuffer> done){
+            fprintf(stderr,"CONTROL_GPU %.7f %.7f %.7f %.7f %.7f\n",
+                submitted,target,done.kernelEndTime,done.GPUStartTime,done.GPUEndTime);
+        }];
+    }
     [surface addPresentedHandler:^(id<MTLDrawable> shown){
         dispatch_semaphore_signal(slots);
+        observeCadence(generation,cap,target,shown.presentedTime);
         if(trace)fprintf(stderr,"CONTROL_TARGET %.7f %.7f %.7f\n",submitted,target,shown.presentedTime);
     }];
     return target;
+}
+static int duplicateCap(){
+    extern bool hasRecentSceneEncode();
+    if(!hasRecentSceneEncode() && !controlHudLoaded())return 0;
+    const int cap=scenePresentationRate(),minimum=adaptiveRefreshFloor();
+    const int maximum=displayMaximumRate();
+    if(canDoublePresent(cap,minimum,maximum))return cap;
+    if(minimum<=0 || cap<=minimum || cap>maximum/2)return 0;
+    std::lock_guard<std::mutex> guard(cadenceLock);
+    return cadenceEpoch==epoch.load() && cadenceCap==cap && cadenceFloor==minimum &&
+           cadenceMax==maximum && cadence.repeats ? cap : 0;
+}
+// A repeat carries the already grained pixels of the same game frame.
+static void repeatAt(id<MTLCommandBuffer> original,id<CAMetalDrawable> source,
+                     double deadline,int cap){
+    static dispatch_queue_t serial=dispatch_queue_create("Control display repeats",DISPATCH_QUEUE_SERIAL);
+    // Skip a redundant copy while the previous repeat still owns a drawable.
+    // Overlapping repeat requests can stall the renderer inside nextDrawable.
+    static dispatch_semaphore_t available=dispatch_semaphore_create(1);
+    if(dispatch_semaphore_wait(available,DISPATCH_TIME_NOW))return;
+    const unsigned session=epoch.load();
+    // Below the VRR floor the repeat has a regular time slot. Acquire its
+    // drawable while the original is executing, then copy only completed pixels.
+    const bool reserveEarly=cap<=adaptiveRefreshFloor();
+    auto ready=reserveEarly ? dispatch_semaphore_create(0) : nil;
+    if(reserveEarly)[original addCompletedHandler:^(id<MTLCommandBuffer>){dispatch_semaphore_signal(ready);}];
+    auto show=^(id<MTLCommandBuffer> done){
+        dispatch_async(serial,^{@autoreleasepool{
+            if((!reserveEarly && done.status!=MTLCommandBufferStatusCompleted) || epoch.load()!=session ||
+               duplicateCap()!=cap || CACurrentMediaTime()>=deadline){
+                dispatch_semaphore_signal(available);return;
+            }
+            auto layer=source.layer;
+            id<CAMetalDrawable> d=((id(*)(id,SEL))acquireDrawable)(layer,@selector(nextDrawable));
+            if(!d || d.texture.width!=source.texture.width || d.texture.height!=source.texture.height ||
+               d.texture.pixelFormat!=source.texture.pixelFormat || epoch.load()!=session ||
+               duplicateCap()!=cap || CACurrentMediaTime()>=deadline){
+                dispatch_semaphore_signal(available);return;
+            }
+            if(reserveEarly){
+                const double remaining=deadline-CACurrentMediaTime();
+                if(remaining<=0 || dispatch_semaphore_wait(ready,dispatch_time(DISPATCH_TIME_NOW,(int64_t)(remaining*NSEC_PER_SEC))) ||
+                   done.status!=MTLCommandBufferStatusCompleted || epoch.load()!=session || CACurrentMediaTime()>=deadline){
+                    dispatch_semaphore_signal(available);return;
+                }
+            }
+            static id<MTLCommandQueue> queue;
+            if(!queue || queue.device!=d.texture.device)queue=[d.texture.device newCommandQueue];
+            auto cb=[queue commandBuffer]; auto blit=[cb blitCommandEncoder];
+            copy(blit,source.texture,d.texture);[blit endEncoding];
+            [cb addCompletedHandler:^(id<MTLCommandBuffer> finished){(void)source.texture;}];
+            [cb addScheduledHandler:^(id<MTLCommandBuffer> scheduled){
+                if(epoch.load()!=session || duplicateCap()!=cap){
+                    dispatch_semaphore_signal(available);return;
+                }
+                [d addPresentedHandler:^(id<MTLDrawable> shown){
+                    if(getenv("CONTROL_TRACK_DEADLINE"))fprintf(stderr,"CONTROL_REPEAT %.7f %.7f\n",deadline,shown.presentedTime);
+                    dispatch_semaphore_signal(available);
+                }];
+                [d presentAtTime:deadline];
+            }];
+            [cb commit];
+        }});
+    };
+    if(reserveEarly)[original addScheduledHandler:show];
+    else [original addCompletedHandler:show];
+}
+static bool displayLinkOwnsPresentation(){
+#ifdef CONTROL_STORE_BUILD
+    const char *mode=getenv("RMD_METAL_FRAMEPACING_MODE");
+    return mode && (!strcmp(mode,"1") || !strcmp(mode,"2") || !strcmp(mode,"3"));
+#else
+    return false;
+#endif
+}
+// Queue the two physical presentations in order, after the source image completes.
+// A separate permit bounds outstanding real images while the engine keeps rendering.
+static bool orderedCopies(id<MTLCommandBuffer> original,id<CAMetalDrawable> source,int cap,SEL at,IMP native,bool &deadlineAttempted){
+    static dispatch_semaphore_t frames=dispatch_semaphore_create(2);
+    static dispatch_queue_t serial=dispatch_queue_create("Control ordered scanout",DISPATCH_QUEUE_SERIAL);
+    static const bool traceCopy=getenv("CONTROL_TRACE_SCANOUT_COPY")!=nullptr;
+    if(dispatch_semaphore_wait(frames,DISPATCH_TIME_NOW)){
+        if(traceCopy)fprintf(stderr,"CONTROL_SCANOUT_FALLBACK %.7f\n",CACurrentMediaTime());
+        return false;
+    }
+    const unsigned session=epoch.load();
+    deadlineAttempted=true;
+    const double first=scenePresentationTime(source,original);
+    if(first<=0){dispatch_semaphore_signal(frames);return false;}
+
+    [original addCompletedHandler:^(id<MTLCommandBuffer> done){
+        dispatch_async(serial,^{@autoreleasepool{
+            static id<MTLCommandQueue> queue;
+            bool realSubmitted=false;
+            if(done.status==MTLCommandBufferStatusCompleted){
+                for(int i=0;i<2;i++){@autoreleasepool{
+                    const double target=first+i*.5/cap;
+                    if(epoch.load()!=session || scenePresentationRate()!=cap || (i && CACurrentMediaTime()>=target))break;
+                    const double acquireStart=traceCopy ? CACurrentMediaTime() : 0;
+                    id<CAMetalDrawable> d=((id(*)(id,SEL))acquireDrawable)(source.layer,@selector(nextDrawable));
+                    const double acquired=traceCopy ? CACurrentMediaTime() : 0;
+                    if(!d || source.texture.width!=d.texture.width || source.texture.height!=d.texture.height ||
+                       source.texture.pixelFormat!=d.texture.pixelFormat || epoch.load()!=session ||
+                       (i && CACurrentMediaTime()>=target))break;
+                    if(queue.device!=d.texture.device)queue=[d.texture.device newCommandQueue];
+                    auto buffer=[queue commandBuffer];
+                    if(!buffer)break;
+                    auto enc=[buffer blitCommandEncoder];
+                    if(!enc)break;
+                    copy(enc,source.texture,d.texture);[enc endEncoding];
+                    [buffer addCompletedHandler:^(id<MTLCommandBuffer> finished){(void)source.texture;}];
+                    if(!i){
+                        observeFPS(d);
+                        [d addPresentedHandler:^(id<MTLDrawable> shown){
+                            notifyEngineSurface(source,shown);
+                            dispatch_semaphore_signal(frames);
+                        }];
+                        realSubmitted=true;
+                    }else if(getenv("CONTROL_TRACK_DEADLINE")){
+                        [d addPresentedHandler:^(id<MTLDrawable> shown){
+                            fprintf(stderr,"CONTROL_REPEAT %.7f %.7f\n",target,shown.presentedTime);
+                        }];
+                    }
+                    if(traceCopy){
+                        const double encoded=CACurrentMediaTime();
+                        [buffer addCompletedHandler:^(id<MTLCommandBuffer> finished){
+                            fprintf(stderr,"CONTROL_SCANOUT_COPY %d %.7f %.7f %.7f %.7f %.7f %.7f\n",
+                                    i,target,acquireStart,acquired,encoded,finished.GPUStartTime,finished.GPUEndTime);
+                        }];
+                    }
+                    ((void(*)(id,SEL,id,double))native)(buffer,at,d,target);
+                    [buffer commit];
+                }}
+            }
+            if(!realSubmitted){
+                if(traceCopy)fprintf(stderr,"CONTROL_SCANOUT_UNSUBMITTED %.7f %.7f\n",first,CACurrentMediaTime());
+                notifyEngineSurface(source,nil);
+                dispatch_semaphore_signal(frames);
+            }
+        }});
+    }];
+    return true;
 }
 static void installPresent(Class cls){
     static std::once_flag once;
@@ -437,35 +783,34 @@ static void installPresent(Class cls){
         };
         SEL at=@selector(presentDrawable:atTime:);
         Method c=class_getInstanceMethod(cls,at);IMP origC=method_getImplementation(c);
-        put(simple,a,imp_implementationWithBlock(^(id cb,id dr){
-            if(presentPair(cb,dr,0))return;
-            dr=resolveRenderSurface(dr,cb);measureNative(dr);
-            if(double deadline=scenePresentationTime(dr)){
-                if(deadline>0)((void(*)(id,SEL,id,double))origC)(cb,at,dr,deadline);
-                else ((void(*)(id,SEL,id))origA)(cb,simple,dr);
-                return;
+        // All three MTLCommandBuffer entry points share the same drawable preparation.
+        auto present=^(id cb,id dr,SEL requested,double t){
+            const bool linkOwned=displayLinkOwnsPresentation();
+            if(!linkOwned && requested!=at && presentPair(cb,dr,t))return;
+            const int repeat=linkOwned ? 0 : duplicateCap();
+            id<CAMetalDrawable> source=repeat && isEngineSurface(dr) ? dr : nil;
+            if(source)encodeGrain(cb,source);
+            bool deadlineAttempted=false;
+            if(source && !frameGenerationEnabled() &&
+               useOrderedRepeats(repeat,adaptiveRefreshFloor(),displayMaximumRate()) &&
+               orderedCopies(cb,source,repeat,at,origC,deadlineAttempted))return;
+            dr=resolveRenderSurface(dr,cb);
+            if(!dr)return;
+            if(!source)encodeGrain(cb,dr);
+            measureNative(dr);
+            const double deadline=deadlineAttempted ? -1 : (linkOwned ? 0 : scenePresentationTime(dr,cb));
+            if(deadline>0){
+                if(source)repeatAt(cb,source,deadline+.5/repeat,repeat);
+                ((void(*)(id,SEL,id,double))origC)(cb,at,dr,deadline);
+            }else if(linkOwned || deadline<0 || requested==simple){
+                ((void(*)(id,SEL,id))origA)(cb,simple,dr);
+            }else{
+                ((void(*)(id,SEL,id,double))(requested==timed?origB:origC))(cb,requested,dr,t);
             }
-            if(dr)((void(*)(id,SEL,id))origA)(cb,simple,dr);
-        }));
-        put(timed,b,imp_implementationWithBlock(^(id cb,id dr,double t){
-            if(presentPair(cb,dr,t))return;
-            dr=resolveRenderSurface(dr,cb);measureNative(dr);
-            if(double deadline=scenePresentationTime(dr)){
-                if(deadline>0)((void(*)(id,SEL,id,double))origC)(cb,at,dr,deadline);
-                else ((void(*)(id,SEL,id))origA)(cb,simple,dr);
-                return;
-            }
-            if(dr)((void(*)(id,SEL,id,double))origB)(cb,timed,dr,t);
-        }));
-        put(at,c,imp_implementationWithBlock(^(id cb,id dr,double t){
-            dr=resolveRenderSurface(dr,cb);measureNative(dr);
-            if(double deadline=scenePresentationTime(dr)){
-                if(deadline>0)((void(*)(id,SEL,id,double))origC)(cb,at,dr,deadline);
-                else ((void(*)(id,SEL,id))origA)(cb,simple,dr);
-                return;
-            }
-            if(dr)((void(*)(id,SEL,id,double))origC)(cb,at,dr,t);
-        }));
+        };
+        put(simple,a,imp_implementationWithBlock(^(id cb,id dr){present(cb,dr,simple,0);}));
+        put(timed,b,imp_implementationWithBlock(^(id cb,id dr,double t){present(cb,dr,timed,t);}));
+        put(at,c,imp_implementationWithBlock(^(id cb,id dr,double t){present(cb,dr,at,t);}));
     });
 }
 void updateReflectionFiltering();
@@ -477,7 +822,8 @@ void installPresentationLayer(){
     acquireDrawable=method_getImplementation(m);
     method_setImplementation(m,imp_implementationWithBlock(^id(CAMetalLayer *layer){
         updateReflectionFiltering();
-        if(gameplayPresentation() && frameGenerationEnabled() && objc_getAssociatedObject(layer,&managedLayer)){
+        if(!displayLinkOwnsPresentation() && ((duplicateCap() && objc_getAssociatedObject(layer,&sceneLayerKey)) ||
+           (gameplayPresentation() && frameGenerationEnabled() && objc_getAssociatedObject(layer,&managedLayer)))){
             auto surface=renderSurface(layer);if(surface)return surface;
         }
         return physicalSurface(layer);

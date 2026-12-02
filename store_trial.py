@@ -1,4 +1,6 @@
 """Launch the signed App Store game with a temporary, private menu overlay."""
+from contextlib import contextmanager
+import json
 import os
 import plistlib
 import secrets
@@ -18,7 +20,7 @@ LAUNCHER_NAME = "Control Mac Enhanced Edition"
 LAUNCHER_ID = "io.controlmacenhanced.launcher"
 LAUNCHER_FILES = (
     "store_trial.py", "recipe.py", "source/menu_resource.py",
-    "source/graphics_menu.js", "source/store_hud.js",
+    "source/graphics_menu.js", "source/store_hud.js", "source/store_splash.js", "source/store_rate.js",
 )
 
 
@@ -165,7 +167,7 @@ def disable(app):
             shutil.rmtree(bundle)
     INSTALLED_LIB.unlink(missing_ok=True)
 
-def overlay_menu(resources, stock, menu, hud_script):
+def overlay_menu(resources, stock, menu, hud_script, splash_script):
     # Coherent can load loose HTML independently of the packed menu.
     relative = Path("data/uiresources/p7/menu.html")
     directory = resources
@@ -197,6 +199,62 @@ def overlay_menu(resources, stock, menu, hud_script):
     hud.unlink()
     hud.write_bytes(html.replace(b"</body>", hud_script+b"</body>"))
 
+    splash=directory.with_name("splash.html")
+    html=original.with_name("splash.html").read_bytes()
+    if not splash.is_symlink() or html.count(b"</body>")!=1:
+        raise ValueError("Unexpected splash overlay")
+    splash.unlink()
+    splash.write_bytes(html.replace(b"</body>",splash_script+b"</body>"))
+
+
+@contextmanager
+def skip_startup_movies(settings):
+    # The signed build reads this setting before opening its first window.
+    # Restore just this field so graphics changes made during play survive.
+    key = "m_bSkipIntroVideos"
+    def read():
+        return json.loads(settings.read_bytes()) if settings.exists() else {}
+    def write(values):
+        with tempfile.NamedTemporaryFile(dir=settings.parent, delete=False) as tmp:
+            tmp.write(json.dumps(values, indent=2).encode())
+        os.replace(tmp.name, settings)
+    values = read()
+    absent = key not in values
+    previous = values.get(key)
+    changed = previous is not True
+    if changed:
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        values[key] = True
+        write(values)
+    try:
+        yield
+    finally:
+        if changed and settings.is_file():
+            values = read()
+            if values.get(key) is True:
+                if absent:
+                    del values[key]
+                else:
+                    values[key] = previous
+                write(values)
+
+
+@contextmanager
+def preserve_stock_rate(settings, record):
+    """Undo a confirmed temporary Unlimited selection when the game exits."""
+    try:
+        yield
+    finally:
+        if record.is_file() and settings.is_file():
+            current = json.loads(settings.read_bytes())
+            selected = int(record.read_text())
+            if current.get("m_eVSync") and current.get("m_eFrameRate") == 0 and selected != 0:
+                current["m_eFrameRate"] = selected
+                with tempfile.NamedTemporaryFile(dir=settings.parent, delete=False) as tmp:
+                    tmp.write(json.dumps(current, indent=2).encode())
+                os.replace(tmp.name, settings)
+
+
 def launch(app, *, announce=False):
     app = validate(app)
     if not INSTALLED_LIB.is_file():
@@ -214,24 +272,29 @@ def launch(app, *, announce=False):
         listener.listen(8)
         token=secrets.token_hex(24)
         endpoint=f'http://127.0.0.1:{listener.getsockname()[1]}/{token}'
-        menu=(recipe.ROOT/'source/graphics_menu.js').read_text().replace('__CONTROL_METALFX_ENDPOINT__',endpoint)
+        settings=cache.parent/"Application Support/com.remedygames.control-ue/renderer.ini"
+        record=root/"native-rate"
+        menu="\n".join((recipe.ROOT/"source"/name).read_text() for name in ("graphics_menu.js", "store_rate.js"))
+        menu=menu.replace("__CONTROL_METALFX_ENDPOINT__",endpoint)
         resources=root/"Resources"
         packs=resources/"data_packfiles"
         packs.mkdir(parents=True)
         hud_script = b"<script>"+(recipe.ROOT/"source/store_hud.js").read_text().replace("__CONTROL_METALFX_ENDPOINT__",endpoint).encode()+b"</script>"
-        overlay_menu(resources, app/recipe.RES, menu, hud_script)
+        splash_script=b"<script>"+(recipe.ROOT/"source/store_splash.js").read_bytes().replace(b"__CONTROL_METALFX_ENDPOINT__",endpoint.encode())+b"</script>"
+        overlay_menu(resources, app/recipe.RES, menu, hud_script, splash_script)
         for item in (app/recipe.PACK).iterdir():
             if item.name not in (recipe.INDEX.name,recipe.ARCHIVE.name):
                 (packs/item.name).symlink_to(item)
         for member in (recipe.INDEX,recipe.ARCHIVE):
             recipe.clone(app/member,packs/member.name)
         recipe.install_in_trial(app/recipe.PACK,packs,menu.encode())
-        from menu_resource import install_store_hud
-        install_store_hud(app/recipe.PACK, packs, hud_script)
+        from menu_resource import install_store_page
+        install_store_page(app/recipe.PACK, packs, "hud", hud_script)
+        install_store_page(app/recipe.PACK, packs, "splash", splash_script)
         env.update(RMD_METAL_FRAMEPACING_MODE="0",DYLD_INSERT_LIBRARIES=str(lib),CONTROL_STORE_RESOURCES=str(resources),
-                   CONTROL_METALFX_MENU_TOKEN=token,
+                   CONTROL_STORE_RATE_RECORD=str(record),CONTROL_METALFX_MENU_TOKEN=token,
                    CONTROL_METALFX_MENU_FD=str(listener.fileno()))
-        with subprocess.Popen([executable], cwd=executable.parent, env=env,
+        with preserve_stock_rate(settings,record), skip_startup_movies(settings), subprocess.Popen([executable], cwd=executable.parent, env=env,
                               pass_fds=(listener.fileno(),)) as game:
             if announce:
                 print("Game process started.", flush=True)

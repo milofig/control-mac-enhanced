@@ -1,4 +1,7 @@
 #import <Foundation/Foundation.h>
+#ifdef CONTROL_STORE_BUILD
+#import <AppKit/AppKit.h>
+#endif
 #import <MetalFX/MetalFX.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -43,13 +46,43 @@ static void serveMenu(int client,const std::string& capability){
     auto lineEnd=request.find("\r\n");if(lineEnd==std::string::npos)return;
     auto line=request.substr(0,lineEnd);auto space=line.rfind(" HTTP/");if(space==std::string::npos)return;
     auto route=line.substr(0,space);
+#ifdef CONTROL_STORE_BUILD
+    if(route=="POST /"+capability+"/startup/title"){
+        __block bool accepted=false;
+        dispatch_sync(dispatch_get_main_queue(),^{
+            static bool advanced=false;
+            if(advanced){accepted=true;return;}
+            if(!NSApp.active || ![NSApp.keyWindow isKindOfClass:NSClassFromString(@"Window")] ||
+               NSApp.modalWindow || NSApp.keyWindow.attachedSheet)return;
+            // The stock splash consumes Return to open the main menu.
+            auto sendKey=^(NSEventType type){
+                NSEvent *event=[NSEvent keyEventWithType:type location:NSZeroPoint modifierFlags:0
+                    timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:NSApp.keyWindow.windowNumber
+                    context:nil characters:@"\r" charactersIgnoringModifiers:@"\r" isARepeat:NO keyCode:36];
+                [NSApp postEvent:event atStart:NO];
+            };
+            sendKey(NSEventTypeKeyDown);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,120*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                sendKey(NSEventTypeKeyUp);
+            });
+            NSLog(@"[ControlMetalFX] advanced startup title");
+            accepted=advanced=true;
+        });
+        const char *response=accepted?"HTTP/1.1 200 OK\r\n":"HTTP/1.1 503 Busy\r\n";
+        std::string message=std::string(response)+"Access-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        send(client,message.data(),message.size(),0);
+        return;
+    }
+#endif
     const bool hud=route=="POST /"+capability+"/gameplay/on" || route=="POST /"+capability+"/gameplay/off";
     const bool scene=route=="POST /"+capability+"/scene/on" || route=="POST /"+capability+"/scene/off";
-    if(hud || scene){
+    const bool title=route=="POST /"+capability+"/scene/menu";
+    if(hud || scene || title){
         extern void reportStoreHud(bool);
         extern void reportStoreScene(bool);
         const bool on=route.back()=='n';
-        if(scene)reportStoreScene(on);
+        extern void setGrainScene(bool);
+        if(scene || title){setGrainScene(on && !title);reportStoreScene(on || title);}
 #ifdef CONTROL_STORE_BUILD
         else reportStoreHud(on);
 #endif
@@ -57,10 +90,30 @@ static void serveMenu(int client,const std::string& capability){
         send(client,reply,sizeof(reply)-1,0);
         return;
     }
+#ifdef CONTROL_STORE_BUILD
+    const std::string stockPrefix="POST /"+capability+"/stockRate/";
+    if(route=="GET /"+capability+"/stockRate" || route.rfind(stockPrefix,0)==0){
+        NSString *path=NSProcessInfo.processInfo.environment[@"CONTROL_STORE_RATE_RECORD"];
+        bool ok=path!=nil;
+        if(ok && route.rfind(stockPrefix,0)==0){
+            auto digits=route.substr(stockPrefix.size());
+            ok=!digits.empty() && digits.size()<=4 && digits.find_first_not_of("0123456789")==std::string::npos;
+            if(ok)ok=[[NSString stringWithUTF8String:digits.c_str()] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        }
+        NSString *value=ok ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : nil;
+        std::string body=value ? std::to_string(value.intValue) : "null";
+        std::string reply=std::string(ok?"HTTP/1.1 200 OK":"HTTP/1.1 400 Bad Request")+
+            "\r\nAccess-Control-Allow-Origin: *\r\nContent-Type: application/json\r\nContent-Length: "+
+            std::to_string(body.size())+"\r\nConnection: close\r\n\r\n"+body;
+        send(client,reply.data(),reply.size(),0);
+        return;
+    }
+#endif
     initializeMacCheats();
     auto device=MTLCreateSystemDefaultDevice();
     bool fgSupported=[MTLFXFrameInterpolatorDescriptor supportsDevice:device];
     bool match=route=="GET /"+capability+"/state";
+
     const std::string outputPrefix="POST /"+capability+"/output/";
     if(route.rfind(outputPrefix,0)==0){
         auto choice=route.substr(outputPrefix.size());
@@ -80,12 +133,27 @@ static void serveMenu(int client,const std::string& capability){
             match=menuSetRate(std::stoi(digits));
         }
     }
+    extern unsigned grainFrameCount();
+    extern int grainStrength(),grainSize();
+    extern bool grainEnabled();
+    extern void setGrainStrength(int),setGrainSize(int),setGrainEnabled(bool);
+    for (const std::string setting:{"grainStrength","grainSize"}){
+        auto prefix="POST /"+capability+"/"+setting+"/";
+        if(route.rfind(prefix,0)!=0)continue;
+        auto digits=route.substr(prefix.size());
+        if(digits.empty() || digits.size()>3 || digits.find_first_not_of("0123456789")!=std::string::npos)continue;
+        int value=std::stoi(digits);
+        if(value<1 || value>(setting=="grainSize"?3:100))continue;
+        if(setting=="grainSize")setGrainSize(value);else setGrainStrength(value);
+        match=true;
+    }
     for(int count:{0,1,2,4}){
         if(route=="POST /"+capability+"/smoothing/"+std::to_string(count)){setReflectionPasses(count);match=true;}
     }
     for(bool on:{false,true}){
         std::string suffix=on?"/on":"/off";
         if(route=="POST /"+capability+"/upscaling"+suffix){reflectionUpscaling(on);match=true;}
+        if(route=="POST /"+capability+"/grain"+suffix){setGrainEnabled(on);match=true;}
         if(route=="POST /"+capability+"/fps"+suffix){setShowFPS(on);match=true;}
         if(route=="POST /"+capability+"/rememberRate"+suffix)match=rememberDisplayRate(on);
         if(route=="POST /"+capability+"/sync"+suffix){menuSync(on);match=true;}
@@ -117,7 +185,7 @@ static void serveMenu(int client,const std::string& capability){
     }
     }
     if(!match && !cheats)return;
-    NSString *json=[NSString stringWithFormat:@"{\"fpsSupported\":true,\"fps\":%d,\"heightPending\":%d,\"panel\":%@,\"rate\":%d,\"maxRate\":%d,\"rememberRate\":%d,\"smoothing\":%d,\"fg\":%d,\"fgSupported\":%d,\"fgStatus\":\"%@\"}",showFPS(),fullHeightPending(),panelInfo(),menuFrameRate(),displayMaximumRate(),remembersDisplayRate(),reflectionPasses(),frameGenerationEnabled(),fgSupported,generationStatus()];
+    NSString *json=[NSString stringWithFormat:@"{\"grainFrames\":%u,\"grainSupported\":true,\"grain\":%d,\"grainStrength\":%d,\"grainSize\":%d,\"fpsSupported\":true,\"fps\":%d,\"heightPending\":%d,\"panel\":%@,\"rate\":%d,\"maxRate\":%d,\"rememberRate\":%d,\"smoothing\":%d,\"fg\":%d,\"fgSupported\":%d,\"fgStatus\":\"%@\"}",grainFrameCount(),grainEnabled(),grainStrength(),grainSize(),showFPS(),fullHeightPending(),panelInfo(),menuFrameRate(),displayMaximumRate(),remembersDisplayRate(),reflectionPasses(),frameGenerationEnabled(),fgSupported,generationStatus()];
     if(cheats || route.rfind("POST /"+capability+"/cheats/",0)==0) json=controlCheatStateJSON();
     if(route.rfind("POST",0)==0)NSLog(@"[ControlMetalFX] in-game menu %@",json);
     std::string body=json.UTF8String;

@@ -32,6 +32,7 @@ void invalidateGameplayPresentation();
 enum class StoreScene { Unknown, Scene, Menu };
 static std::atomic<StoreScene> storeScene{StoreScene::Unknown};
 static std::atomic<double> storeEncodedUntil{0};
+bool hasRecentSceneEncode(){return CACurrentMediaTime()<storeEncodedUntil.load();}
 void noteStoreSceneEncode(){storeEncodedUntil.store(CACurrentMediaTime()+.15);}
 void reportStoreScene(bool inScene){
     storeScene.store(inScene ? StoreScene::Scene : StoreScene::Menu);
@@ -141,6 +142,8 @@ void installControlRate(){
 #endif
     NSData *data=[NSData dataWithContentsOfFile:path];
     NSDictionary *settings=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
+    extern void initializeGrain(NSString *,NSDictionary *);
+    initializeGrain(path,settings);
     extern void reflectionUpscaling(bool);
     reflectionUpscaling([settings[@"m_eDLSSQuality"] intValue]!=0);
     synchronizedGame.store([settings[@"m_eVSync"] boolValue]);

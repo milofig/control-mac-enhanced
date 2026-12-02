@@ -2,9 +2,15 @@
 
 Mac Enhanced is a graphics, frame pacing, and cheats-enabling mod for the native Steam and Mac App Store versions of Control Ultimate Edition. MetalFX V4 upscaling on supported Macs steadies grainy ray-traced reflections, and four smoothing settings let you choose how much reflected detail to keep. MetalFX frame generation makes camera movement smoother while keeping subtitles and the reticle separate from generated frames. On a variable-refresh display, including MacBook Pro’s built-in ProMotion screen, you can set a VSync cap anywhere from 30 FPS up to the active display’s maximum refresh rate in single-frame steps. That makes 40 FPS an option when 60 is out of reach.
 
+## Frame pacing preview
+
+At 40 FPS each new game frame has 25 ms on screen. On compatible adaptive displays this build schedules the game image and a repeat in order when there is enough refresh headroom. It also releases display surfaces between generated and rendered frames, and coordinates the App Store frame-rate setting with the VSync slider. Pause and focus changes return timing control to the game. Film Grain now has a strength slider and Fine, Medium and Coarse sizes.
+
+The 165 Hz ultrawide combat test used nine grouped enemies, RT reflections, 1536×648 rendering and 3840×1620 output. With frame generation off, 77% of intervals were within 1 ms of 25 ms, up from 11%. The slowest 1% still reached about 27 ms. The two measurements per mode were six seconds each.
+
 ## Install
 
-[Download the Mac installer](https://github.com/milofig/control-mac-enhanced/releases/download/v1.9.8/Control-Mac-Enhanced-v1.9.8-Standalone.dmg). No Xcode, Command Line Tools, or separate Python installation required. The installer requires Apple silicon and macOS 27.2 or later. Supported game builds are Steam 1.34 and Mac App Store 1.371 (build 28).
+Use **Install.command** in the frame pacing preview DMG. No Xcode, Command Line Tools, or separate Python installation required. The installer requires Apple silicon and macOS 27.2 or later. Supported game builds are Steam 1.34 and Mac App Store 1.371 (build 28).
 
 1. Quit Control and open the downloaded DMG.
 2. Double-click **Install.command**, select your store, then choose **Enable or update mod** (Steam) or **Enable mod** (Mac App Store).
