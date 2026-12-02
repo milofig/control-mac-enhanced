@@ -164,9 +164,13 @@
                     var fraction=percent/100;
                     var w=Math.max(1,Math.round(size[0]*fraction)),h=Math.max(1,Math.round(size[1]*fraction));
                     modes.push({w:w,h:h});
-                    labels.push((anchors.indexOf(percent)>=0 ? Math.round(percent) : percent)+"%");
+                    labels.push((anchors.indexOf(percent)>=0 ? Math.round(percent) : percent)+"%\n"+w+" × "+h);
                 });
-                return {size:size,modes:modes,labels:labels,tick:-1};
+                var marks=anchors.map(function(percent){
+                    var middle=(stops.indexOf(percent)+stops.lastIndexOf(percent))/2;
+                    return {percent:Math.round(percent),tick:Math.round(middle),position:100*middle/(stops.length-1)};
+                });
+                return {size:size,modes:modes,labels:labels,marks:marks,tick:-1};
             }
             function flushScale(){
                 clearTimeout(scaleTimer);
@@ -194,13 +198,33 @@
                         if(error<closest){scale.tick=i;closest=error;}
                     });
                 }
-                var shown=pendingScale || {w:current[0],h:current[1]};
-                labels.CONTROL_RENDER_SCALE=originalTranslate.call(tr,"MENU_OPTIONS_RENDER_RESOLUTION")+"  ("+shown.w+" × "+shown.h+")";
+                labels.CONTROL_RENDER_SCALE=originalTranslate.call(tr,"MENU_OPTIONS_RENDER_RESOLUTION");
                 var slider=model("renderSize","CONTROL_RENDER_SCALE",types.DataType.INTEGER,scale.tick);
                 slider.m_minValue=0; slider.m_maxValue=scale.modes.length-1; slider.m_valueStep=1; slider.m_bIsDisabled=p.m_bIsDisabled;
-                return React.cloneElement(options.renderSlider(slider,types.OptionsEventType.Int,"ControlTrial"),{
+                var control=React.cloneElement(options.renderSlider(slider,types.OptionsEventType.Int,"ControlTrial"),{
                     key:"render-scale-"+size.join("x"),strValues:scale.labels
                 });
+                // Match the stock label column, value box, and half-thumb inset.
+                var ticks=scale.marks.map(function(mark){
+                    return React.createElement("span",{key:mark.percent,onClick:function(){
+                        if(p.m_bIsDisabled)return;
+                        engine.trigger("OnIntControlTrialPropertySet",ids.renderSize,mark.tick);
+                        if(tab)tab.forceUpdate();
+                    },style:{
+                        position:"absolute",left:mark.position+"%",top:0,transform:"translateX(-50%)",
+                        fontSize:"1.25vh",whiteSpace:"nowrap",textAlign:"center",cursor:p.m_bIsDisabled?"default":"pointer",pointerEvents:"auto"
+                    }},React.createElement("div",{style:{width:"1px",height:"0.6vh",backgroundColor:"currentColor",margin:"0 auto"}}),mark.percent+"%");
+                });
+                var legend=React.createElement("div",{className:"option",key:"render-stops","aria-hidden":true,
+                    style:{minHeight:"2.5vh",pointerEvents:"none",alignItems:"flex-start"}},
+                    React.createElement("div",{className:"options-tab__control-label"}),
+                    React.createElement("div",{style:{width:"var(--options-tile-width)",position:"relative"}},
+                        React.createElement("div",{style:{position:"absolute",left:"0.463vh",right:"13.463vh",top:0}},ticks)));
+                return React.createElement("div",{className:"control-render-scale",key:"scale-"+size.join("x")},
+                    React.createElement("style",null,
+                        ".control-render-scale .slider__value{box-sizing:border-box;min-width:13vh;max-width:13vh;white-space:pre;line-height:1.06;font-size:1.45vh;}"+
+                        ".control-render-scale .slider__range{min-width:0;} .control-render-scale .option:first-of-type{margin-bottom:0;}"),
+                    control,legend);
             }
             function applyMode(mode){
                 flushScale();

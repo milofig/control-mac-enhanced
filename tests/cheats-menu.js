@@ -14,7 +14,7 @@ const options = {
     renderSlider: property => ({property})
 };
 const react = {
-    createElement: (type, props, text) => ({ type, props, text }),
+    createElement: (type, props, ...children) => ({ type, props, text: children[0], children }),
     cloneElement: (row, extra) => ({...row, ...extra})
 };
 const names = {
@@ -114,8 +114,15 @@ Options.prototype.renderProperty.call(graphics,{m_strNameLocID:"MENU_OPTIONS_OUT
     m_value:{m_iResolutionX:5120,m_iResolutionY:2160},m_vecPossibleValues:[]},0);
 const renderSetting={m_strNameLocID:"MENU_OPTIONS_RENDER_RESOLUTION",m_iPropertyID:2,
     m_value:{m_iResolutionX:2000,m_iResolutionY:850}};
-const scaleRow=graphics.renderProperty(renderSetting,1);
+const scaleWrapper=graphics.renderProperty(renderSetting,1);
+const [,scaleRow,legend]=scaleWrapper.children;
+const marks=legend.children[1].children[0].children[0];
+assert.deepEqual(Array.from(marks,m=>m.children[1]),["25%","33%","50%","67%","75%","100%"]);
 const scaleID=scaleRow.property.m_iPropertyID;
+graphics.forceUpdate=()=>{};
+marks[3].props.onClick();
+timers.pop()();
+assert.deepEqual(events.pop(),["OnDisplayModeGraphicsPropertySet",2,3413,1440]);
 const stops=Array.from({length:301},(_,i)=>25+i/4).concat([25,100/3,50,200/3,75,100],[25,100/3,50,200/3,75,100]).sort((a,b)=>a-b);
 for (const [percent,w,h] of [[25,1280,540],[100/3,1707,720],[50,2560,1080],[62.5,3200,1350],
                           [200/3,3413,1440],[75,3840,1620],[100,5120,2160],[62.75,3213,1355],[50.25,2573,1085]]) {
@@ -123,8 +130,8 @@ for (const [percent,w,h] of [[25,1280,540],[100/3,1707,720],[50,2560,1080],[62.5
     timers.pop()();
     assert.deepEqual(events.pop(),["OnDisplayModeGraphicsPropertySet",2,w,h]);
 }
-assert.equal(scaleRow.strValues[stops.indexOf(200/3)],"67%");
-assert.equal(scaleRow.strValues[stops.indexOf(62.5)],"62.5%");
+assert.equal(scaleRow.strValues[stops.indexOf(200/3)],"67%\n3413 × 1440");
+assert.equal(scaleRow.strValues[stops.indexOf(62.5)],"62.5%\n3200 × 1350");
 console.log("Render slider anchors and intermediate resolutions passed");
 
 graphics.forceUpdate = () => {};

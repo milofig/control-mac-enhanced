@@ -18,7 +18,7 @@ STEAM = Path.home() / "Library/Application Support/Steam/steamapps/common/Contro
 STORE = "com.remedygames.control-ue"
 STEAM_ID = STORE + "-steam"
 
-VERSION = "1.6.5"
+VERSION = "1.6.6"
 REPO = "milofig/control-mac-enhanced"
 RELEASES = f"https://github.com/{REPO}/releases"
 
