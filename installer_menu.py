@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 import re
-import plistlib
 import subprocess
 import sys
 import tempfile
@@ -18,7 +17,7 @@ STEAM = Path.home() / "Library/Application Support/Steam/steamapps/common/Contro
 STORE = "com.remedygames.control-ue"
 STEAM_ID = STORE + "-steam"
 
-VERSION = "1.6.6"
+VERSION = "1.6.7"
 REPO = "milofig/control-mac-enhanced"
 RELEASES = f"https://github.com/{REPO}/releases"
 
@@ -80,11 +79,15 @@ def check_updates():
     input(detail + " Press Return.")
 
 def edition(app):
-    try:
-        with (app / "Contents/Info.plist").open("rb") as stream:
-            return plistlib.load(stream).get("CFBundleIdentifier")
-    except (OSError, ValueError):
+    plist = app / "Contents/Info.plist"
+    if not plist.is_file():
         return None
+    result = subprocess.run(["/usr/bin/plutil", "-extract", "CFBundleIdentifier",
+                             "raw", "-expect", "string", "-o", "-", str(plist)],
+                            capture_output=True)
+    if result.returncode == 0:
+        return result.stdout.decode("utf-8", errors="replace").strip()
+    return None
 
 def discover():
     candidates = [STEAM] + [folder / "Control Ultimate Edition.app" for folder in

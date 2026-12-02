@@ -6,7 +6,19 @@ class Options {
     forceUpdate() { this.rows = this.renderOptions(); }
 }
 Options.prototype.renderProperty = function () { return {}; };
-class Grid {}
+class Grid {
+    get focusedLink(){return this.selectionGraph[this.focusedIndex];}
+    setSelectedChild(child){this.focusedIndex=this.selectionGraph.indexOf(child);}
+    navigate(direction){
+        if(!this.link.selected || !this.link.active)return;
+        const step=direction===0?-this.columns:direction===1?this.columns:direction===2?-1:1;
+        for(let i=this.focusedIndex+step;i>=0 && i<this.selectionGraph.length;i+=step){
+            if(this.selectionGraph[i] && this.selectionGraph[i]!==this.focusedLink){
+                this.setSelectedChild(this.selectionGraph[i]);return;
+            }
+        }
+    }
+}
 class ConfirmBox {}
 const options = {
     default: Options,
@@ -23,6 +35,7 @@ const names = {
     "translate.ts": { default: x => x },
     "index.js": react,
     "GridSelection.ts": { default: Grid },
+    "grid-selection.ts": { Direction: { UP:0, DOWN:1, LEFT:2, RIGHT:3 } },
     "Description.ts": { default: class {}, DescriptionMode: { TITLE_ONLY: 2 } },
     "ConfirmBox.tsx": { default: ConfirmBox }
 };
@@ -209,3 +222,12 @@ for(const enabled of [false,true]){
     assert.equal(grainRows()[3].m_value,enabled);
 }
 console.log("Depth of Field checkbox works independently of grain");
+
+const grid=new Grid();
+Object.assign(grid,{columns:1,link:{active:true,selected:true},selectionGraph:[null,"first",null,"last",null],focusedIndex:1});
+grid.navigate(0);assert.equal(grid.focusedLink,"last");
+grid.navigate(1);assert.equal(grid.focusedLink,"first");
+grid.navigate(1);assert.equal(grid.focusedLink,"last");
+grid.link.selected=false;grid.navigate(1);assert.equal(grid.focusedLink,"last");
+grid.link.selected=true;grid.columns=2;grid.navigate(1);assert.equal(grid.focusedLink,"last");
+console.log("Vertical menus wrap at both ends and skip disabled rows");

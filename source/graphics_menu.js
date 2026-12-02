@@ -245,6 +245,23 @@
             // mounted again after a capability or resolution update register last.
             var Grid=require("./northlight/Behaviours/GridSelection.ts").default;
             var Description=require("./northlight/Link/Description.ts").default;
+            var directions=require("./northlight/utils/grid-selection.ts").Direction;
+            var stockNavigate=Grid.prototype.navigate;
+            Grid.prototype.navigate=function(direction){
+                if(!this.link.active || !this.link.selected || this.columns!==1 ||
+                   (direction!==directions.UP && direction!==directions.DOWN))
+                    return stockNavigate.call(this,direction);
+                var before=this.focusedLink;
+                stockNavigate.call(this,direction);
+                if(!before || before!==this.focusedLink)return;
+                var cells=this.selectionGraph, down=direction===directions.DOWN;
+                for(var i=down?0:cells.length-1;i>=0 && i<cells.length;i+=down?1:-1){
+                    if(cells[i]){
+                        if(cells[i]!==before)this.setSelectedChild(cells[i]);
+                        break;
+                    }
+                }
+            };
             var stockChildren=Grid.prototype.getSortedChildren, rowLabels=[];
             Grid.prototype.getSortedChildren=function(){
                 var children=stockChildren.call(this);
