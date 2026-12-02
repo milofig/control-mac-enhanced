@@ -5,6 +5,34 @@
 #include <atomic>
 #include <unistd.h>
 
+// The renderer reads this process-wide byte before applying its depth-of-field pass.
+static bool *depthOfFieldFlag(){
+    static bool *flag=(bool *)dlsym(RTLD_DEFAULT,"_ZN4rend13RenderOptions18RenderDepthOfFieldE");
+    return flag;
+}
+bool depthOfFieldSupported(){return depthOfFieldFlag()!=nullptr;}
+static std::atomic<bool>& depthOfFieldPreference(){
+    static std::atomic<bool> enabled{[](){
+        id value=[NSUserDefaults.standardUserDefaults objectForKey:@"ControlDepthOfField"];
+        return value ? (bool)[value boolValue] : true;
+    }()};
+    return enabled;
+}
+bool depthOfFieldEnabled(){return depthOfFieldPreference().load();}
+static std::atomic<bool> restoreDepthOfField;
+void setDepthOfField(bool enabled){
+    depthOfFieldPreference().store(enabled);
+    if(enabled)restoreDepthOfField.store(true);
+    [NSUserDefaults.standardUserDefaults setBool:enabled forKey:@"ControlDepthOfField"];
+}
+void updateDepthOfField(){
+    bool *flag=depthOfFieldFlag();
+    if(!flag)return;
+    bool restore=restoreDepthOfField.exchange(false);
+    bool enabled=depthOfFieldEnabled();
+    if(!enabled || restore)__atomic_store_n(flag,enabled,__ATOMIC_RELAXED);
+}
+
 static std::atomic<bool> upscalingEnabled;
 void reflectionUpscaling(bool enabled){upscalingEnabled.store(enabled);}
 static bool metalFXEnabled(){return upscalingEnabled.load();}

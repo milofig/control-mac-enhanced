@@ -135,7 +135,8 @@ static void serveMenu(int client,const std::string& capability){
     }
     extern unsigned grainFrameCount();
     extern int grainStrength(),grainSize();
-    extern bool grainEnabled();
+    extern bool grainEnabled(),depthOfFieldEnabled(),depthOfFieldSupported();
+    extern void setDepthOfField(bool);
     extern void setGrainStrength(int),setGrainSize(int),setGrainEnabled(bool);
     for (const std::string setting:{"grainStrength","grainSize"}){
         auto prefix="POST /"+capability+"/"+setting+"/";
@@ -153,6 +154,7 @@ static void serveMenu(int client,const std::string& capability){
     for(bool on:{false,true}){
         std::string suffix=on?"/on":"/off";
         if(route=="POST /"+capability+"/upscaling"+suffix){reflectionUpscaling(on);match=true;}
+        if(route=="POST /"+capability+"/depthOfField"+suffix && depthOfFieldSupported()){setDepthOfField(on);match=true;}
         if(route=="POST /"+capability+"/grain"+suffix){setGrainEnabled(on);match=true;}
         if(route=="POST /"+capability+"/fps"+suffix){setShowFPS(on);match=true;}
         if(route=="POST /"+capability+"/rememberRate"+suffix)match=rememberDisplayRate(on);
@@ -185,7 +187,7 @@ static void serveMenu(int client,const std::string& capability){
     }
     }
     if(!match && !cheats)return;
-    NSString *json=[NSString stringWithFormat:@"{\"grainFrames\":%u,\"grainSupported\":true,\"grain\":%d,\"grainStrength\":%d,\"grainSize\":%d,\"fpsSupported\":true,\"fps\":%d,\"heightPending\":%d,\"panel\":%@,\"rate\":%d,\"maxRate\":%d,\"rememberRate\":%d,\"smoothing\":%d,\"fg\":%d,\"fgSupported\":%d,\"fgStatus\":\"%@\"}",grainFrameCount(),grainEnabled(),grainStrength(),grainSize(),showFPS(),fullHeightPending(),panelInfo(),menuFrameRate(),displayMaximumRate(),remembersDisplayRate(),reflectionPasses(),frameGenerationEnabled(),fgSupported,generationStatus()];
+    NSString *json=[NSString stringWithFormat:@"{\"depthOfFieldSupported\":%d,\"depthOfField\":%d,\"grainFrames\":%u,\"grainSupported\":true,\"grain\":%d,\"grainStrength\":%d,\"grainSize\":%d,\"fpsSupported\":true,\"fps\":%d,\"heightPending\":%d,\"panel\":%@,\"rate\":%d,\"maxRate\":%d,\"rememberRate\":%d,\"smoothing\":%d,\"fg\":%d,\"fgSupported\":%d,\"fgStatus\":\"%@\"}",depthOfFieldSupported(),depthOfFieldEnabled(),grainFrameCount(),grainEnabled(),grainStrength(),grainSize(),showFPS(),fullHeightPending(),panelInfo(),menuFrameRate(),displayMaximumRate(),remembersDisplayRate(),reflectionPasses(),frameGenerationEnabled(),fgSupported,generationStatus()];
     if(cheats || route.rfind("POST /"+capability+"/cheats/",0)==0) json=controlCheatStateJSON();
     if(route.rfind("POST",0)==0)NSLog(@"[ControlMetalFX] in-game menu %@",json);
     std::string body=json.UTF8String;

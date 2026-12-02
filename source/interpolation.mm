@@ -814,6 +814,7 @@ static void installPresent(Class cls){
     });
 }
 void updateReflectionFiltering();
+void updateDepthOfField();
 void installPresentationLayer(){
     loadFPSPreference();
     watchGameWindow();
@@ -822,6 +823,7 @@ void installPresentationLayer(){
     acquireDrawable=method_getImplementation(m);
     method_setImplementation(m,imp_implementationWithBlock(^id(CAMetalLayer *layer){
         updateReflectionFiltering();
+        updateDepthOfField();
         if(!displayLinkOwnsPresentation() && ((duplicateCap() && objc_getAssociatedObject(layer,&sceneLayerKey)) ||
            (gameplayPresentation() && frameGenerationEnabled() && objc_getAssociatedObject(layer,&managedLayer)))){
             auto surface=renderSurface(layer);if(surface)return surface;

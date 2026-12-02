@@ -1,6 +1,10 @@
 """Terminal interface for Control: Mac Enhanced."""
 import argparse
 import curses
+import hashlib
+import json
+import os
+import re
 import plistlib
 import subprocess
 import sys
@@ -13,6 +17,67 @@ ROOT = Path(__file__).resolve().parent
 STEAM = Path.home() / "Library/Application Support/Steam/steamapps/common/Control/Game.app"
 STORE = "com.remedygames.control-ue"
 STEAM_ID = STORE + "-steam"
+
+VERSION = "1.6.5"
+REPO = "milofig/control-mac-enhanced"
+RELEASES = f"https://github.com/{REPO}/releases"
+
+def fetch(url, destination, timeout):
+    subprocess.run(["/usr/bin/curl", "--fail", "--location", "--silent", "--show-error",
+                    "--proto", "=https", "--proto-redir", "=https", "--max-time", str(timeout),
+                    "--output", str(destination), url], check=True)
+
+def check_updates():
+    detail = f"Installer version {VERSION}"
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            metadata = Path(directory) / "release.json"
+            print("Checking GitHub for updates…", flush=True)
+            fetch(f"https://api.github.com/repos/{REPO}/releases/latest", metadata, 15)
+            release = json.loads(metadata.read_bytes())
+            tag = release["tag_name"]
+            if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+                raise ValueError("Unexpected release version")
+            newest = tuple(map(int, tag[1:].split(".")))
+            if newest <= tuple(map(int, VERSION.split("."))):
+                detail = f"This installer is up to date ({VERSION})."
+            else:
+                name = f"Control-Mac-Enhanced-{tag}-Standalone.dmg"
+                urls = {a["name"]:a["browser_download_url"] for a in release["assets"]}
+                for asset in (name, name+".sha256"):
+                    if urls.get(asset) != f"{RELEASES}/download/{tag}/{asset}":
+                        raise ValueError("Release download or checksum is unavailable")
+                action = prompt(f"Mac Enhanced {tag[1:]} is available", detail, [
+                    ("Download installer", "Save the verified DMG in Downloads."),
+                    ("Open release notes", "View the changes on GitHub."), ("Back", "Return to the installer.")])
+                if action == 1:
+                    subprocess.run(["/usr/bin/open", f"{RELEASES}/tag/{tag}"])
+                if action != 0:
+                    return
+                downloads = Path.home() / "Downloads"
+                downloads.mkdir(exist_ok=True)
+                checksum = Path(directory) / "checksum"
+                fetch(urls[name+".sha256"], checksum, 20)
+                fields = checksum.read_text().split()
+                if len(fields)!=2 or fields[1]!=name or not re.fullmatch("[0-9a-f]{64}", fields[0]):
+                    raise ValueError("Invalid release checksum")
+                with tempfile.TemporaryDirectory(dir=downloads) as scratch:
+                    dmg = Path(scratch) / name
+                    print(f"Downloading {name}…", flush=True)
+                    fetch(urls[name], dmg, 300)
+                    if hashlib.sha256(dmg.read_bytes()).hexdigest()!=fields[0]:
+                        raise ValueError("Downloaded installer failed its checksum")
+                    target = downloads / name
+                    try:
+                        os.link(dmg, target)
+                    except FileExistsError:
+                        if hashlib.sha256(target.read_bytes()).hexdigest()!=fields[0]:
+                            raise ValueError(f"A different file already exists at {target}")
+                    subprocess.run(["/usr/bin/open", "-R", str(target)])
+                    detail = f"Verified installer saved to {target}."
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        detail = f"Update check or download failed: {error}"
+    input(detail + " Press Return.")
 
 def edition(app):
     try:
@@ -125,12 +190,20 @@ def main():
         ]
         choices += [
             ("Browse for Control…", "Find the game yourself if it is in a different folder or on another drive."),
+            ("Check for updates", "Check GitHub for a newer stable installer and download it to Downloads."),
+            ("Open GitHub releases", "Open release notes and downloads in your browser."),
             ("Quit installer", "Close this menu."),
         ]
         detail = f"{args.action.capitalize()} mod" if args.action else "Choose where you installed Control."
         i = prompt("Choose your copy of Control", detail, choices)
-        if i is None or i == len(apps) + 1:
+        if i is None or i == len(apps) + 3:
             return
+        if i == len(apps) + 1:
+            check_updates()
+            continue
+        if i == len(apps) + 2:
+            subprocess.run(["/usr/bin/open", RELEASES])
+            continue
         if i == len(apps):
             print("Waiting for you to select your Control app…", flush=True)
             pick = subprocess.run(["osascript", "-e", 'POSIX path of (choose file with prompt "Choose Control Ultimate Edition" of type {"com.apple.application-bundle"})'], capture_output=True, text=True)

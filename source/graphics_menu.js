@@ -1,6 +1,6 @@
 (function () {
     var url = "__CONTROL_METALFX_ENDPOINT__";
-    var state = {}, tab, cheatsTab, pending = [], busy = false, cheatRevision = 0;
+    var state = {depthOfField:true}, tab, cheatsTab, pending = [], busy = false, cheatRevision = 0;
     var cheatStates = {}, cheatMasterPending = false, cheatMasterFailed = false;
     function send(action) {
         if ((action.indexOf("rate/") === 0 || action.indexOf("grainStrength/") === 0) && pending.length &&
@@ -53,6 +53,7 @@
             var originalTranslate = tr.default;
             var labels = {
                 CONTROL_GRAIN_STRENGTH: "Grain Strength", CONTROL_GRAIN_SIZE: "Grain Size",
+                CONTROL_DOF: "Depth of Field",
                 CONTROL_FINE: "Fine", CONTROL_MEDIUM: "Medium", CONTROL_COARSE: "Coarse",
                 CONTROL_FPS: "Enable In-Game HUD",
                 CONTROL_FPS_INFO: "Shows displayed FPS, average time between displayed frames, output resolution, and whether generated frames are reaching the display.",
@@ -73,7 +74,7 @@
                 return labels[key] || originalTranslate.apply(this, arguments); };
             var proto = options.default.prototype;
             var render = proto.renderProperty, unmount = proto.componentWillUnmount;
-            var ids = { fg: 80001, quality: 80003, rate: 80004, aspect: 80005, output: 80006, fps: 80007, renderSize: 80008, rememberRate: 80009, grain: 80010, grainStrength: 80011, grainSize: 80012 };
+            var ids = { fg: 80001, quality: 80003, rate: 80004, aspect: 80005, output: 80006, fps: 80007, renderSize: 80008, rememberRate: 80009, grain: 80010, grainStrength: 80011, grainSize: 80012, depthOfField: 80013 };
             function model(key, label, type, value) {
                 return {m_iPropertyID:ids[key], m_strNameLocID:label, m_eDataType:type, m_value:value};
             }
@@ -85,7 +86,7 @@
             }
             var React=require("./node_modules/react/index.js");
             var DropDown=require("./northlight/LinkComponents/OptionsTab/OptionsDropDown.tsx").default;
-            var groups=[], output, renderProperty, renderModes=[], selectedGroup="", lastSelection="";
+            var groups=[], output, renderProperty, renderScale, pendingScale, scaleTimer, selectedGroup="", lastSelection="";
             var ratios=[[4,3],[16,10],[16,9],[21,9],[32,9]];
             function groupFor(w,h){
                 var match=ratios.find(function(r){return Math.abs(h-w*r[1]/r[0])<=1;});
@@ -148,23 +149,61 @@
                 return [dropdown("aspect","CONTROL_ASPECT",groups.map(function(g){return {value:g.name,label:g.name==="Native (Full Height)"?g.name+" — restart required":g.name};}),g.name,p.m_bIsDisabled,"control-aspect-"+g.name+"-"+groups.map(function(g){return g.name;}).join("/")),
                         dropdown("output","CONTROL_OUTPUT",g.modes,cur,p.m_bIsDisabled,"control-output-"+g.name+"-"+panel.join("x")+"-"+cur)];
             }
+            // Each slider tick is a quarter percent. A narrow detent keeps the
+            // six common scales easy to hit. Keep the thumb's tick while it
+            // crosses the detent so controller navigation can leave either side.
+            function buildScale(size) {
+                var anchors=[25,100/3,50,200/3,75,100];
+                var modes=[], labels=[], stops=anchors.slice();
+                for(var tick=0;tick<=300;tick++){
+                    stops.push(25+tick/4);
+                }
+                // Additional thumb travel at each anchor preserves every ordinary step.
+                stops=stops.concat(anchors).sort(function(a,b){return a-b;});
+                stops.forEach(function(percent){
+                    var fraction=percent/100;
+                    var w=Math.max(1,Math.round(size[0]*fraction)),h=Math.max(1,Math.round(size[1]*fraction));
+                    modes.push({w:w,h:h});
+                    labels.push((anchors.indexOf(percent)>=0 ? Math.round(percent) : percent)+"%");
+                });
+                return {size:size,modes:modes,labels:labels,tick:-1};
+            }
+            function flushScale(){
+                clearTimeout(scaleTimer);
+                var change=pendingScale;
+                pendingScale=null;
+                if(change && renderProperty && !renderProperty.m_bIsDisabled &&
+                   (renderProperty.m_value.m_iResolutionX!==change.w || renderProperty.m_value.m_iResolutionY!==change.h) &&
+                   dimensions(output.m_value).join("x")===change.output)
+                    trigger.call(engine,"OnDisplayModeGraphicsPropertySet",renderProperty.m_iPropertyID,change.w,change.h);
+            }
             function renderResolution(p) {
                 if(!output || !output.m_value) return null;
                 var size=dimensions(output.m_value), current=dimensions(p.m_value);
                 if(!(size[0]>0 && size[1]>0)) return null;
                 renderProperty=p;
-                renderModes=[[1,3,"33%"],[2,5,"40%"],[1,2,"50%"],[2,3,"67%"],[4,5,"80%"],[1,1,"100%"]].map(function(f){
-                    var w=Math.round(size[0]*f[0]/f[1]),h=Math.round(size[1]*f[0]/f[1]);
-                    return {value:w+"x"+h,label:w+" × "+h+" ("+f[2]+")",w:w,h:h};
+                if(!renderScale || renderScale.size.join("x")!==size.join("x")){
+                    pendingScale=null;
+                    renderScale=buildScale(size);
+                }
+                var scale=renderScale, selected=scale.modes[scale.tick];
+                if(!pendingScale && (!selected || selected.w!==current[0] || selected.h!==current[1])){
+                    var closest=Infinity;
+                    scale.modes.forEach(function(m,i){
+                        var error=Math.abs(m.w-current[0])+Math.abs(m.h-current[1]);
+                        if(error<closest){scale.tick=i;closest=error;}
+                    });
+                }
+                var shown=pendingScale || {w:current[0],h:current[1]};
+                labels.CONTROL_RENDER_SCALE=originalTranslate.call(tr,"MENU_OPTIONS_RENDER_RESOLUTION")+"  ("+shown.w+" × "+shown.h+")";
+                var slider=model("renderSize","CONTROL_RENDER_SCALE",types.DataType.INTEGER,scale.tick);
+                slider.m_minValue=0; slider.m_maxValue=scale.modes.length-1; slider.m_valueStep=1; slider.m_bIsDisabled=p.m_bIsDisabled;
+                return React.cloneElement(options.renderSlider(slider,types.OptionsEventType.Int,"ControlTrial"),{
+                    key:"render-scale-"+size.join("x"),strValues:scale.labels
                 });
-                renderModes.reverse();
-                var key=current.join("x");
-                if(!renderModes.some(function(m){return m.value===key;}))
-                    renderModes.push({value:key,label:current[0]+" × "+current[1]+" (current)",w:current[0],h:current[1]});
-                return dropdown("renderSize","MENU_OPTIONS_RENDER_RESOLUTION",renderModes,key,p.m_bIsDisabled,
-                    "control-render-"+size.join("x")+"-"+key);
             }
             function applyMode(mode){
+                flushScale();
                 if(state.panel && mode.w===state.panel[2] && mode.h===state.panel[3]){
                     if(output.m_value.m_iResolutionY!==mode.h || output.m_value.m_iResolutionX!==mode.w){
                         state.heightPending=true;send("height/on");
@@ -209,7 +248,8 @@
                 if (tab !== this) {tab = this; send("state");}
                 var names={
                     MENU_OPTIONS_OUTPUT_RESOLUTION:["CONTROL_ASPECT","CONTROL_OUTPUT"],
-                    MENU_OPTIONS_FILM_GRAIN:[p.m_strNameLocID,"CONTROL_GRAIN_STRENGTH","CONTROL_GRAIN_SIZE"],
+                    MENU_OPTIONS_RENDER_RESOLUTION:["CONTROL_RENDER_SCALE"],
+                    MENU_OPTIONS_FILM_GRAIN:[p.m_strNameLocID,"CONTROL_GRAIN_STRENGTH","CONTROL_GRAIN_SIZE","CONTROL_DOF"],
                     MENU_OPTIONS_VSYNC:["CONTROL_MFX_FG",p.m_strNameLocID,"CONTROL_FPS"],
                     MENU_OPTIONS_RT_REFLECTION_QUALITY:[p.m_strNameLocID,"CONTROL_MFX_REFLECTION"],
                     MENU_OPTIONS_FRAME_RATE:syncProperty && syncProperty.m_value ? ["CONTROL_RATE","CONTROL_REMEMBER_RATE"] : [p.m_strNameLocID]
@@ -225,7 +265,7 @@
                         return {m_value:i+1,m_strLabelLocID:label};
                     });
                     return [toggle("grain",p.m_strNameLocID),options.renderSlider(strength,types.OptionsEventType.Int,"ControlTrial"),
-                        options.renderChoices(size,types.OptionsEventType.Enum,true,"ControlTrial")];
+                        options.renderChoices(size,types.OptionsEventType.Enum,true,"ControlTrial"),toggle("depthOfField","CONTROL_DOF")];
                 case "MENU_OPTIONS_SSAA_METALFX":
                     upscaleProperty=p;
                     if(reportedUpscale!==!!p.m_value){reportedUpscale=!!p.m_value;send("upscaling/"+(reportedUpscale?"on":"off"));}
@@ -255,7 +295,7 @@
                 return row;
             };
             proto.componentWillUnmount=function(){
-                if(tab===this){tab=null;reflection=null;syncProperty=null;}
+                if(tab===this){flushScale();renderScale=null;renderProperty=null;tab=null;reflection=null;syncProperty=null;}
                 if(unmount)unmount.call(this);
             };
             var trigger=engine.trigger;
@@ -272,15 +312,20 @@
                             applyMode(group.modes[0]);tab.forceUpdate();}
                         return;
                     }
-                    if(id===ids.renderSize && renderProperty){
-                        var mode=renderModes.filter(function(m){return m.value===value;})[0];
-                        if(mode)trigger.call(engine,"OnDisplayModeGraphicsPropertySet",renderProperty.m_iPropertyID,mode.w,mode.h);
-                        return;
-                    }
                     if(id===ids.output){
                         groups.filter(function(g){return g.name===selectedGroup;}).forEach(function(g){g.modes.forEach(function(m){if(m.value===value)applyMode(m);});});
                         return;
                     }
+                }
+                if(event==="OnIntControlTrialPropertySet" && id===ids.renderSize){
+                    if(!renderScale || !renderProperty || renderProperty.m_bIsDisabled || !isFinite(value))return;
+                    var tick=Math.max(0,Math.min(renderScale.modes.length-1,Math.round(value)));
+                    var next=renderScale.modes[tick];
+                    renderScale.tick=tick;
+                    clearTimeout(scaleTimer);
+                    pendingScale={output:renderScale.size.join("x"),w:next.w,h:next.h};
+                    scaleTimer=setTimeout(flushScale,140);
+                    return;
                 }
                 if (event==="OnBoolGraphicsPropertySet" && syncProperty && syncProperty.m_iPropertyID===id)
                     send("sync/"+(value?"on":"off"));
@@ -294,8 +339,9 @@
                     if(state.grain){state[grainKey]=value;send(grainKey+"/"+value);}
                     return;
                 }
-                if (event==="OnBoolControlTrialPropertySet" && id===ids.grain){
-                    state.grain=!!value;send("grain/"+(value?"on":"off"));return;
+                if (event==="OnBoolControlTrialPropertySet" && (id===ids.grain || id===ids.depthOfField)){
+                    var toggleKey=id===ids.grain?"grain":"depthOfField";
+                    state[toggleKey]=!!value;send(toggleKey+"/"+(value?"on":"off"));return;
                 }
                 if (event==="OnIntControlTrialPropertySet" && id===ids.rate){
                     state.rate=Math.min(state.maxRate,Math.max(Math.min(30,state.maxRate),Math.round(value)));

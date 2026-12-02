@@ -112,14 +112,20 @@ const graphics = new Options();
 graphics.props.sectionType = "Graphics";
 Options.prototype.renderProperty.call(graphics,{m_strNameLocID:"MENU_OPTIONS_OUTPUT_RESOLUTION",
     m_value:{m_iResolutionX:5120,m_iResolutionY:2160},m_vecPossibleValues:[]},0);
-const resolutions=Options.prototype.renderProperty.call(graphics,{m_strNameLocID:"MENU_OPTIONS_RENDER_RESOLUTION",
-    m_iPropertyID:2,m_value:{m_iResolutionX:1707,m_iResolutionY:700}},1).props.options;
-assert.ok(resolutions.some(m=>m.value==="2560x1080" && m.label.includes("50%")));
-assert.equal(resolutions[0].value,"5120x2160");
-assert.ok(resolutions[0].label.includes("100%"));
-assert.ok(resolutions.some(m=>m.value==="3413x1440" && m.label.endsWith("(67%)")));
-assert.ok(resolutions.some(m=>m.value==="1707x720" && m.label.endsWith("(33%)")));
-console.log("Ultrawide render fractions passed");
+const renderSetting={m_strNameLocID:"MENU_OPTIONS_RENDER_RESOLUTION",m_iPropertyID:2,
+    m_value:{m_iResolutionX:2000,m_iResolutionY:850}};
+const scaleRow=graphics.renderProperty(renderSetting,1);
+const scaleID=scaleRow.property.m_iPropertyID;
+const stops=Array.from({length:301},(_,i)=>25+i/4).concat([25,100/3,50,200/3,75,100],[25,100/3,50,200/3,75,100]).sort((a,b)=>a-b);
+for (const [percent,w,h] of [[25,1280,540],[100/3,1707,720],[50,2560,1080],[62.5,3200,1350],
+                          [200/3,3413,1440],[75,3840,1620],[100,5120,2160],[62.75,3213,1355],[50.25,2573,1085]]) {
+    engine.trigger("OnIntControlTrialPropertySet",scaleID,stops.indexOf(percent));
+    timers.pop()();
+    assert.deepEqual(events.pop(),["OnDisplayModeGraphicsPropertySet",2,w,h]);
+}
+assert.equal(scaleRow.strValues[stops.indexOf(200/3)],"67%");
+assert.equal(scaleRow.strValues[stops.indexOf(62.5)],"62.5%");
+console.log("Render slider anchors and intermediate resolutions passed");
 
 graphics.forceUpdate = () => {};
 function checkDisplay(panel, current, expected, refocus) {
@@ -162,7 +168,7 @@ assert.ok(!other[0].props.options.some(o => o.value === "Native (Full Height)"))
 console.log("Physical display fit, focus refresh, and camera-safe/full-height choices passed");
 
 options.renderChoices = property => ({property});
-const grainState = {grainSupported:true,grain:1,grainStrength:85,grainSize:3};
+const grainState = {depthOfFieldSupported:true,depthOfField:true,grainSupported:true,grain:1,grainStrength:85,grainSize:3};
 listeners.focus();
 requests.shift().reply(200, JSON.stringify(grainState));
 function grainRows() {
@@ -182,5 +188,17 @@ for (const [event,id,value,path] of [
     assert.ok(req.url.endsWith("/"+path));
     req.reply(200,JSON.stringify({...grainState,grain:event!=="Bool"}));
 }
-assert.ok(grainRows().slice(1).every(p=>p.m_bIsDisabled));
+assert.ok(grainRows().slice(1,3).every(p=>p.m_bIsDisabled));
 console.log("Film Grain toggle, strength, size and disabled state passed");
+
+const dof=grainRows()[3];
+assert.equal(dof.m_value,true);
+assert.equal(dof.m_bIsDisabled,false);
+for(const enabled of [false,true]){
+    engine.trigger("OnBoolControlTrialPropertySet",dof.m_iPropertyID,enabled);
+    const request=requests.shift();
+    assert.ok(request.url.endsWith("/depthOfField/"+(enabled?"on":"off")));
+    request.reply(200,JSON.stringify({...grainState,grain:false,depthOfField:enabled}));
+    assert.equal(grainRows()[3].m_value,enabled);
+}
+console.log("Depth of Field checkbox works independently of grain");
