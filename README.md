@@ -18,6 +18,10 @@ Open **Install.command** in the release DMG. Choose **Check for updates** to dow
 
 Graphics settings are under **Options → Display**. The **Cheats** tab includes early powers, six Service Weapon forms, and separate levitation height and duration sliders up to 300%.
 
+## Known issues
+
+Screen-space reflections (SSR) currently render incorrectly when ray-traced reflections are turned off.
+
 <details>
 <summary>Full feature comparison with the stock Mac release</summary>
 
