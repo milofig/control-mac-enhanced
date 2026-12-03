@@ -18,6 +18,26 @@ Open **Install.command** in the release DMG. Choose **Check for updates** to dow
 
 Graphics settings are under **Options → Display**. The **Cheats** tab includes early powers, six Service Weapon forms, and separate levitation height and duration sliders up to 300%.
 
+<details>
+<summary>What each Quality Preset changes</summary>
+
+Selecting a preset in **Options → Display** also applies these Mac Enhanced settings. Individual settings can still be adjusted afterward.
+
+| Preset | Render scale | Reflections | Depth of field | Film grain |
+|---|---:|---|---|---|
+| Ultra Low | 33⅓% | Off | Off | Off |
+| Low | 40% | Off | Off | Off |
+| Medium | 50% | Medium | On | Off |
+| High | 66⅔% | High | On | Fine, 20% |
+| Ultra | 75% | High | On | Fine, 20% |
+| RT | 66⅔% | Ray traced, 1 sample | On | Fine, 20% |
+| RT Ultra | 75% | Ray traced, 2 samples | On | Fine, 20% |
+
+Render scale applies to each dimension of the selected display resolution. Every preset turns on MetalFX upscaling and VSync, turns off MSAA and motion blur, and selects No Smoothing for RT reflections. Frame generation, FPS cap, HDR, and output resolution follow the player’s settings. Medium, High, and Ultra enable Enhanced Global Reflections on the supported Steam renderer. The Mac App Store build uses its native global reflections.
+
+</details>
+
+
 ## Known issues
 
 Screen-space reflections (SSR) currently render incorrectly when ray-traced reflections are turned off.

@@ -15,6 +15,8 @@ bool frameGenerationEnabled();
 NSString *generationStatus();
 void configureGeneration(bool);
 void setReflectionPasses(int);
+void presetReflectionPasses(int);
+bool matchesPresetReflectionPasses(int);
 int reflectionPasses();
 void reflectionUpscaling(bool);
 
@@ -36,6 +38,22 @@ bool controlSetFlightScale(NSString *,int);
 bool initializeMacCheats();
 bool macCheatsEnabled();
 bool setMacCheatsEnabled(bool);
+struct GraphicsPreset {
+    const char *name;
+    bool enhancedReflections;
+    bool depthOfField;
+    int fineGrainStrength;
+    int stockReflectionPasses;
+};
+static constexpr GraphicsPreset graphicsPresets[]={
+    {"ultralow",false,false,0,0},
+    {"low",false,false,0,0},
+    {"medium",true,true,0,0},
+    {"high",true,true,20,0},
+    {"ultra",true,true,20,0},
+    {"rt",false,true,20,0},
+    {"rtultra",false,true,20,0},
+};
 static void serveMenu(int client,const std::string& capability){
     timeval timeout={1,0};setsockopt(client,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
     int ignorePipe=1;setsockopt(client,SOL_SOCKET,SO_NOSIGPIPE,&ignorePipe,sizeof(ignorePipe));
@@ -134,10 +152,28 @@ static void serveMenu(int client,const std::string& capability){
         }
     }
     extern unsigned grainFrameCount();
+    extern bool enhancedGlobalSupported(),enhancedGlobalEnabled();
+    extern void setEnhancedGlobal(bool);
     extern int grainStrength(),grainSize();
     extern bool grainEnabled(),depthOfFieldEnabled(),depthOfFieldSupported();
     extern void setDepthOfField(bool);
     extern void setGrainStrength(int),setGrainSize(int),setGrainEnabled(bool);
+    const auto presetPrefix="POST /"+capability+"/graphicsPreset/";
+    NSUserDefaults *preferences=NSUserDefaults.standardUserDefaults;
+    NSString *tierKey=@"ControlEnhancedPreset";
+    if(route==presetPrefix+"custom"){[preferences removeObjectForKey:tierKey];match=true;}
+    for(const auto& preset:graphicsPresets){
+        if(route!=presetPrefix+preset.name)continue;
+        if(enhancedGlobalSupported())setEnhancedGlobal(preset.enhancedReflections);
+        if(depthOfFieldSupported())setDepthOfField(preset.depthOfField);
+        setGrainStrength(20);
+        if(preset.fineGrainStrength)setGrainSize(1);
+        setGrainEnabled(preset.fineGrainStrength>0);
+        presetReflectionPasses(preset.stockReflectionPasses);
+        [preferences setInteger:1+(&preset-graphicsPresets) forKey:tierKey];
+        match=true;
+        break;
+    }
     for (const std::string setting:{"grainStrength","grainSize"}){
         auto prefix="POST /"+capability+"/"+setting+"/";
         if(route.rfind(prefix,0)!=0)continue;
@@ -155,6 +191,7 @@ static void serveMenu(int client,const std::string& capability){
         std::string suffix=on?"/on":"/off";
         if(route=="POST /"+capability+"/upscaling"+suffix){reflectionUpscaling(on);match=true;}
         if(route=="POST /"+capability+"/depthOfField"+suffix && depthOfFieldSupported()){setDepthOfField(on);match=true;}
+        if(route=="POST /"+capability+"/enhancedGlobal"+suffix){setEnhancedGlobal(on);match=true;}
         if(route=="POST /"+capability+"/grain"+suffix){setGrainEnabled(on);match=true;}
         if(route=="POST /"+capability+"/fps"+suffix){setShowFPS(on);match=true;}
         if(route=="POST /"+capability+"/rememberRate"+suffix)match=rememberDisplayRate(on);
@@ -187,7 +224,17 @@ static void serveMenu(int client,const std::string& capability){
     }
     }
     if(!match && !cheats)return;
-    NSString *json=[NSString stringWithFormat:@"{\"depthOfFieldSupported\":%d,\"depthOfField\":%d,\"grainFrames\":%u,\"grainSupported\":true,\"grain\":%d,\"grainStrength\":%d,\"grainSize\":%d,\"fpsSupported\":true,\"fps\":%d,\"heightPending\":%d,\"panel\":%@,\"rate\":%d,\"maxRate\":%d,\"rememberRate\":%d,\"smoothing\":%d,\"fg\":%d,\"fgSupported\":%d,\"fgStatus\":\"%@\"}",depthOfFieldSupported(),depthOfFieldEnabled(),grainFrameCount(),grainEnabled(),grainStrength(),grainSize(),showFPS(),fullHeightPending(),panelInfo(),menuFrameRate(),displayMaximumRate(),remembersDisplayRate(),reflectionPasses(),frameGenerationEnabled(),fgSupported,generationStatus()];
+    unsigned presetMask=0;
+    for(unsigned index=0;index<sizeof(graphicsPresets)/sizeof(*graphicsPresets);++index){
+        const auto& preset=graphicsPresets[index];
+        if((!enhancedGlobalSupported() || enhancedGlobalEnabled()==preset.enhancedReflections) &&
+           (!depthOfFieldSupported() || depthOfFieldEnabled()==preset.depthOfField) &&
+           grainEnabled()==(preset.fineGrainStrength>0) &&
+           (!grainEnabled() || (grainSize()==1 && grainStrength()==preset.fineGrainStrength)) &&
+           matchesPresetReflectionPasses(preset.stockReflectionPasses))
+            presetMask|=1u<<index;
+    }
+    NSString *json=[NSString stringWithFormat:@"{\"selectedTier\":%ld,\"graphicsPresetMask\":%u,\"enhancedGlobal\":%d,\"enhancedGlobalSupported\":%d,\"depthOfFieldSupported\":%d,\"depthOfField\":%d,\"grainFrames\":%u,\"grainSupported\":true,\"grain\":%d,\"grainStrength\":%d,\"grainSize\":%d,\"fpsSupported\":true,\"fps\":%d,\"heightPending\":%d,\"panel\":%@,\"rate\":%d,\"maxRate\":%d,\"rememberRate\":%d,\"smoothing\":%d,\"fg\":%d,\"fgSupported\":%d,\"fgStatus\":\"%@\"}",(long)[preferences integerForKey:tierKey],presetMask,enhancedGlobalEnabled(),enhancedGlobalSupported(),depthOfFieldSupported(),depthOfFieldEnabled(),grainFrameCount(),grainEnabled(),grainStrength(),grainSize(),showFPS(),fullHeightPending(),panelInfo(),menuFrameRate(),displayMaximumRate(),remembersDisplayRate(),reflectionPasses(),frameGenerationEnabled(),fgSupported,generationStatus()];
     if(cheats || route.rfind("POST /"+capability+"/cheats/",0)==0) json=controlCheatStateJSON();
     if(route.rfind("POST",0)==0)NSLog(@"[ControlMetalFX] in-game menu %@",json);
     std::string body=json.UTF8String;

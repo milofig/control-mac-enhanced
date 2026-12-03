@@ -3,6 +3,7 @@
 #import <mach-o/dyld.h>
 #import <dlfcn.h>
 #include <atomic>
+#include <initializer_list>
 #include <unistd.h>
 
 // The renderer reads this process-wide byte before applying its depth-of-field pass.
@@ -58,6 +59,17 @@ void setReflectionPasses(int count){
     bool on=metalFXEnabled();
     passChoice(on).store(count);
     [NSUserDefaults.standardUserDefaults setInteger:count forKey:passesKey(on)];
+}
+bool matchesPresetReflectionPasses(int nativeCount){
+    return passChoice(true).load()==0 && passChoice(false).load()==nativeCount;
+}
+void presetReflectionPasses(int nativeCount){
+    auto prefs=NSUserDefaults.standardUserDefaults;
+    for(bool upscaling:{false,true}){
+        int count=upscaling?0:nativeCount;
+        passChoice(upscaling).store(count);
+        [prefs setInteger:count forKey:passesKey(upscaling)];
+    }
 }
 static unsigned *setting(const char *name){
     auto base=(unsigned char *)dlsym(RTLD_DEFAULT,name);

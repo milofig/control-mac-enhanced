@@ -231,3 +231,45 @@ grid.navigate(1);assert.equal(grid.focusedLink,"last");
 grid.link.selected=false;grid.navigate(1);assert.equal(grid.focusedLink,"last");
 grid.link.selected=true;grid.columns=2;grid.navigate(1);assert.equal(grid.focusedLink,"last");
 console.log("Vertical menus wrap at both ends and skip disabled rows");
+
+function enhancedGlobalRow(quality, rt) {
+    graphics.renderProperty({m_strNameLocID:"MENU_OPTIONS_RT_REFLECTION_QUALITY", m_value:rt}, 1);
+    const [stock, enhanced] = graphics.renderProperty({m_strNameLocID:"MENU_OPTIONS_SDF_QUALITY", m_value:quality}, 2);
+    assert.ok(stock);
+    return enhanced.property;
+}
+listeners.focus();
+requests.shift().reply(200, JSON.stringify({enhancedGlobalSupported:1, enhancedGlobal:0}));
+assert.equal(enhancedGlobalRow(0, 0).m_bIsDisabled, true);
+for (const quality of [1, 2]) {
+    assert.equal(enhancedGlobalRow(quality, 0).m_bIsDisabled, false);
+    assert.equal(enhancedGlobalRow(quality, 1).m_bIsDisabled, true);
+}
+const enhanced = enhancedGlobalRow(2, 0);
+assert.equal(enhanced.m_value, false);
+engine.trigger("OnBoolControlTrialPropertySet", enhanced.m_iPropertyID, true);
+const toggleEnhanced = requests.shift();
+assert.ok(toggleEnhanced.url.endsWith("/enhancedGlobal/on"));
+toggleEnhanced.reply(200, JSON.stringify({enhancedGlobalSupported:1, enhancedGlobal:1}));
+assert.equal(enhancedGlobalRow(2, 0).m_value, true);
+listeners.focus();
+requests.shift().reply(200, JSON.stringify({enhancedGlobalSupported:0, enhancedGlobal:0}));
+assert.equal(enhancedGlobalRow(2, 0).m_bIsDisabled, true);
+console.log("Enhanced Global Reflections menu gates and preference routing passed");
+
+const choices=["LOW","MEDIUM","HIGH","ULTRA","CUSTOM"].map((name,i)=>({m_value:i+7,m_strLabelLocID:"MENU_OPTIONS_"+name}));
+const preset = {m_iPropertyID:572, m_strNameLocID:"MENU_OPTIONS_QUALITY_PRESET",m_vecPossibleValues:choices};
+const menu=graphics.renderProperty(preset,0);
+const labels=["Custom","Ultra Low","Low","Medium","High","Ultra","RT","RT Ultra"];
+assert.deepEqual(Array.from(menu.props.options,choice=>choice.label),labels);
+for(const [index,name] of labels.slice(1).entries()){
+    const start=events.length;
+    engine.trigger("OnStringControlTrialPropertySet",String(menu.props.propertyId),name);
+    assert.ok(events.slice(start).some(e=>e[0]==="OnEnumGraphicsPropertySet" && e[1]===572 && e[2]===[7,7,8,9,10,9,10][index]));
+    const routes=[];
+    while(requests.length){
+        const request=requests.shift();routes.push(request.url);request.reply(200,"{}");
+    }
+    assert.ok(routes.some(url=>url.endsWith("/graphicsPreset/"+name.toLowerCase().replace(/ /g,""))));
+}
+console.log("Seven quality presets route to their native base tier and mod settings");

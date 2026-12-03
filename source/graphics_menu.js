@@ -61,6 +61,8 @@
                 CONTROL_ASPECT_INFO: "Choose the shape of the output image. Native uses the usable display area. Native (Full Height) uses the camera area after restarting the game. Move the pointer to the top edge to show the menu bar.",
                 CONTROL_MFX_FG: "Frame Generation (MetalFX)",
                 CONTROL_MFX_FG_INFO: "Inserts interpolated frames between rendered gameplay frames. Pausing returns presentation to the game.",
+                CONTROL_ENHANCED_GLOBAL:"Enhanced Global Reflections",
+                CONTROL_ENHANCED_GLOBAL_INFO:"Reduces sparkle on rough reflective surfaces. Applies with Global Reflections set to Medium or High and ray-traced reflections off.",
                 CONTROL_MFX_REFLECTION_INFO: "Start with No Smoothing with MetalFX upscaling. Choose 1×, 2× or 4× to add filter passes if reflections look grainy. More passes soften reflection detail.",
                 CONTROL_REMEMBER_RATE: "Remember refresh rate when reconnecting to this display",
                 CONTROL_REMEMBER_RATE_INFO: "Restore this display’s selected FPS cap when the game returns to it.",
@@ -74,13 +76,13 @@
                 return labels[key] || originalTranslate.apply(this, arguments); };
             var proto = options.default.prototype;
             var render = proto.renderProperty, unmount = proto.componentWillUnmount;
-            var ids = { fg: 80001, quality: 80003, rate: 80004, aspect: 80005, output: 80006, fps: 80007, renderSize: 80008, rememberRate: 80009, grain: 80010, grainStrength: 80011, grainSize: 80012, depthOfField: 80013 };
+            var ids = { fg: 80001, quality: 80003, rate: 80004, aspect: 80005, output: 80006, fps: 80007, renderSize: 80008, rememberRate: 80009, grain: 80010, grainStrength: 80011, grainSize: 80012, depthOfField: 80013, enhancedGlobal: 80014, preset: 80015 };
             function model(key, label, type, value) {
                 return {m_iPropertyID:ids[key], m_strNameLocID:label, m_eDataType:type, m_value:value};
             }
-            function toggle(key, label) {
+            function toggle(key, label, disabled) {
                 var p = model(key,label,types.DataType.BOOLEAN,!!state[key]);
-                p.m_bIsDisabled = key==="rememberRate" ? !state.maxRate : !state[key+"Supported"];
+                p.m_bIsDisabled = !!disabled || (key==="rememberRate" ? !state.maxRate : !state[key+"Supported"]);
                 var row=options.renderToggle(p,types.OptionsEventType.Bool,"ControlTrial",false);
                 return React.cloneElement(row,{key:key+(p.m_bIsDisabled?"-disabled":"-enabled")});
             }
@@ -283,13 +285,76 @@
                 return React.Children.toArray(stockOptions.call(this));
             };
             var reflection, syncProperty, upscaleProperty, reportedUpscale;
+            var tiers=[
+                {label:"Ultra Low", base:"LOW", scale:1/3},
+                {label:"Low", base:"LOW", scale:0.4},
+                {label:"Medium", base:"MEDIUM", scale:0.5},
+                {label:"High", base:"HIGH", scale:2/3},
+                {label:"Ultra", base:"ULTRA", scale:0.75},
+                {label:"RT", base:"HIGH", scale:2/3, samples:1},
+                {label:"RT Ultra", base:"ULTRA", scale:0.75, samples:2}
+            ];
+            var tierProperties={}, managedIDs={}, applying=false;
+            var managedNames=/^MENU_OPTIONS_(QUALITY_PRESET|LOD.*|FAR_OBJECT.*|TEXTURE_.*|SHADOW_.*|VOLUMETRIC.*|VOLUME_LIGHT.*|FOLIAGE_QUALITY|HIGH_QUALITY_POST|VSYNC|SSR|SDF_QUALITY|SCREEN_SPACE_AMBIENT_OCCLUSION|ANTI_ALIASING_QUALITY|MOTION_BLUR|SSAA_METALFX|RT_.*|RENDER_RESOLUTION)$/;
+            function setNative(name,desired){
+                var p=tierProperties[name];
+                if(!p)return;
+                var value=desired,kind;
+                if(p.m_eDataType===types.DataType.BOOLEAN || typeof p.m_value==="boolean"){
+                    kind="Bool";value=typeof desired==="boolean"?desired:desired!=="OFF";
+                }else if(p.m_eDataType===types.DataType.ENUM && p.m_vecPossibleValues && p.m_vecPossibleValues.length){
+                    kind="Enum";
+                    var choice=Array.from(p.m_vecPossibleValues).find(function(c){
+                        var label=String(c.m_strLabelLocID).replace(/^MENU_OPTIONS_/,"");
+                        return label===String(desired) || (desired==="OFF" && (label==="DISABLED" || label==="NONE")) ||
+                            (typeof desired==="number" && (label==="X"+desired || Number(c.m_value)===desired && !isNaN(Number(label))));
+                    });
+                    if(!choice)return;
+                    value=choice.m_value;
+                }else {kind=p.m_eDataType===types.DataType.FLOAT?"Float":"Int";}
+                engine.trigger("On"+kind+"GraphicsPropertySet",p.m_iPropertyID,value);
+            }
+            function applyTier(label){
+                var index=tiers.findIndex(function(t){return t.label===label;});
+                if(index<0)return;
+                var tier=tiers[index],rt=!!tier.samples;
+                var samples=tier.samples || (tierProperties.RT_SAMPLES_COUNT && tierProperties.RT_SAMPLES_COUNT.m_value);
+                applying=true;
+                try{
+                    setNative("QUALITY_PRESET",tier.base);
+                    setNative("RT_QUALITY_PRESET",rt?"HIGH":"OFF");
+                    if(index===0){
+                        setNative("TEXTURE_RESOLUTION","LOW");setNative("TEXTURE_FILTERING","LOW");
+                        setNative("SCREEN_SPACE_AMBIENT_OCCLUSION",false);
+                    }
+                    if(index<2)setNative("SSR","OFF");
+                    setNative("ANTI_ALIASING_QUALITY","OFF");
+                    setNative("SSAA_METALFX",true);
+                    setNative("MOTION_BLUR",false);
+                    setNative("VSYNC",true);
+                    ["RT_REFLECTION_QUALITY","RT_TRANSPARENT_QUALITY","RT_INDIRECT_DIFFUSE_QUALITY"].forEach(function(key){setNative(key,rt);});
+                    setNative("RT_SPOT_CONTACT_SHADOW_QUALITY",index===6);
+                    setNative("RT_DEBRIS_QUALITY",index===6);
+                    if(samples)setNative("RT_SAMPLES_COUNT",samples);
+                    if(output && renderProperty){
+                        clearTimeout(scaleTimer);pendingScale=null;
+                        var size=dimensions(output.m_value);
+                        trigger.call(engine,"OnDisplayModeGraphicsPropertySet",renderProperty.m_iPropertyID,
+                            Math.round(size[0]*tier.scale),Math.round(size[1]*tier.scale));
+                    }
+                    send("graphicsPreset/"+label.toLowerCase().replace(/ /g,""));
+                }finally{applying=false;}
+            }
             proto.renderProperty = function (p, index) {
                 var row = render.call(this,p,index);
                 if (this.props.sectionType !== "Graphics") return row;
                 if (tab !== this) {tab = this; send("state");}
+                tierProperties[p.m_strNameLocID.replace(/^MENU_OPTIONS_/,"")]=p;
+                if(managedNames.test(p.m_strNameLocID))managedIDs[p.m_iPropertyID]=true;
                 var names={
                     MENU_OPTIONS_OUTPUT_RESOLUTION:["CONTROL_ASPECT","CONTROL_OUTPUT"],
                     MENU_OPTIONS_RENDER_RESOLUTION:["CONTROL_RENDER_SCALE"],
+                    MENU_OPTIONS_SDF_QUALITY:[p.m_strNameLocID,"CONTROL_ENHANCED_GLOBAL"],
                     MENU_OPTIONS_FILM_GRAIN:[p.m_strNameLocID,"CONTROL_GRAIN_STRENGTH","CONTROL_GRAIN_SIZE","CONTROL_DOF"],
                     MENU_OPTIONS_VSYNC:["CONTROL_MFX_FG",p.m_strNameLocID,"CONTROL_FPS"],
                     MENU_OPTIONS_RT_REFLECTION_QUALITY:[p.m_strNameLocID,"CONTROL_MFX_REFLECTION"],
@@ -297,6 +362,14 @@
                 };
                 rowLabels.push.apply(rowLabels,names[p.m_strNameLocID] || [p.m_strNameLocID]);
                 switch (p.m_strNameLocID) {
+                case "MENU_OPTIONS_QUALITY_PRESET":
+                    var tierIndex=(state.selectedTier || 0)-1;
+                    var active=tiers[tierIndex] && (state.graphicsPresetMask & (1<<tierIndex)) ? tiers[tierIndex].label : "Custom";
+                    return dropdown("preset",p.m_strNameLocID,["Custom"].concat(tiers.map(function(t){return t.label;})).map(function(name){
+                        return {label:name,value:name};
+                    }),active,p.m_bIsDisabled,"quality-tier-"+active);
+                case "MENU_OPTIONS_SDF_QUALITY":
+                    return [row,toggle("enhancedGlobal","CONTROL_ENHANCED_GLOBAL",p.m_bIsDisabled || !Number(p.m_value) || (reflection && Number(reflection.m_value)))];
                 case "MENU_OPTIONS_FILM_GRAIN":
                     var strength=model("grainStrength","CONTROL_GRAIN_STRENGTH",types.DataType.INTEGER,state.grainStrength || 30);
                     strength.m_minValue=1; strength.m_maxValue=100; strength.m_valueStep=1;
@@ -336,7 +409,7 @@
                 return row;
             };
             proto.componentWillUnmount=function(){
-                if(tab===this){flushScale();renderScale=null;renderProperty=null;tab=null;reflection=null;syncProperty=null;}
+                if(tab===this){flushScale();renderScale=null;renderProperty=null;tab=null;tierProperties={};managedIDs={};reflection=null;syncProperty=null;}
                 if(unmount)unmount.call(this);
             };
             var trigger=engine.trigger;
@@ -344,6 +417,14 @@
                 send(menu && menu.m_bIsPauseMenu ? "scene/off" : "scene/menu");
             });
             engine.trigger=function(event,id,value){
+                if(event==="OnStringControlTrialPropertySet" && Number(id)===ids.preset){
+                    if(value==="Custom")send("graphicsPreset/custom");else applyTier(value);
+                    return;
+                }
+                if(!applying && state.selectedTier && ((managedIDs[id] && /^On(Bool|Int|Enum|DisplayMode)GraphicsPropertySet$/.test(event)) ||
+                    (/ControlTrialPropertySet$/.test(event) && [ids.quality,ids.grain,ids.grainSize,ids.grainStrength,ids.depthOfField,ids.enhancedGlobal,ids.renderSize].indexOf(Number(id))>=0))){
+                    state.selectedTier=0;send("graphicsPreset/custom");
+                }
                 if(event==="OnContinueGameClicked" || event==="OnNewGameClicked" || event==="OnResumeClicked")
                     send("scene/on");
                 if(event==="OnStringControlTrialPropertySet" && output){
@@ -380,8 +461,8 @@
                     if(state.grain){state[grainKey]=value;send(grainKey+"/"+value);}
                     return;
                 }
-                if (event==="OnBoolControlTrialPropertySet" && (id===ids.grain || id===ids.depthOfField)){
-                    var toggleKey=id===ids.grain?"grain":"depthOfField";
+                if (event==="OnBoolControlTrialPropertySet" && (id===ids.grain || id===ids.depthOfField || id===ids.enhancedGlobal)){
+                    var toggleKey=id===ids.enhancedGlobal?"enhancedGlobal":id===ids.grain?"grain":"depthOfField";
                     state[toggleKey]=!!value;send(toggleKey+"/"+(value?"on":"off"));return;
                 }
                 if (event==="OnIntControlTrialPropertySet" && id===ids.rate){
