@@ -1,12 +1,8 @@
 # Control Ultimate Edition: Mac Enhanced
 
-Mac Enhanced is a graphics, frame pacing, and cheats-enabling mod for the native Steam and Mac App Store versions of Control Ultimate Edition. MetalFX V4 upscaling on supported Macs steadies grainy ray-traced reflections, and four smoothing settings let you choose how much reflected detail to keep. MetalFX frame generation makes camera movement smoother while keeping subtitles and the reticle separate from generated frames. On a variable-refresh display, including MacBook Pro’s built-in ProMotion screen, you can set a VSync cap anywhere from 30 FPS up to the active display’s maximum refresh rate in single-frame steps. That makes 40 FPS an option when 60 is out of reach.
+Mac Enhanced is a graphics, frame pacing, and cheats mod for Control Ultimate Edition on Apple silicon. It works with the native Steam and Mac App Store editions.
 
-## Frame pacing preview
-
-At 40 FPS each new game frame has 25 ms on screen. On compatible adaptive displays this build schedules the game image and a repeat in order when there is enough refresh headroom. It also releases display surfaces between generated and rendered frames, and coordinates the App Store frame-rate setting with the VSync slider. Pause and focus changes return timing control to the game. Film Grain now has a strength slider and Fine, Medium and Coarse sizes. Depth of Field has its own checkbox and defaults to on.
-
-The 165 Hz ultrawide combat test used nine grouped enemies, RT reflections, 1536×648 rendering and 3840×1620 output. With frame generation off, 77% of intervals were within 1 ms of 25 ms, up from 11%. The slowest 1% still reached about 27 ms. The two measurements per mode were six seconds each.
+It adds MetalFX frame generation, a VSync cap that works with variable refresh on supported displays, and more control over ray-traced reflection smoothing. Set a 40 FPS cap on a ProMotion display if your Mac can’t hold 60. The Cheats tab adds early access to powers and weapon forms.
 
 ## Install
 
@@ -33,14 +29,18 @@ Selecting a preset in **Options → Display** also applies these Mac Enhanced se
 | RT | 66⅔% | Ray traced, 1 sample | On | Fine, 20% |
 | RT Ultra | 75% | Ray traced, 2 samples | On | Fine, 20% |
 
-Render scale applies to each dimension of the selected display resolution. Every preset turns on MetalFX upscaling and VSync, turns off MSAA and motion blur, and selects No Smoothing for RT reflections. Frame generation, FPS cap, HDR, and output resolution follow the player’s settings. Medium, High, and Ultra enable Enhanced Global Reflections on the supported Steam renderer. The Mac App Store build uses its native global reflections.
+Render scale applies to each dimension of the selected display resolution. Every preset turns on MetalFX upscaling and VSync, turns off MSAA and motion blur, and selects No Smoothing for RT reflections. Frame generation, FPS cap, HDR, and output resolution follow the player’s settings. In v1.8.0, the Steam Medium, High, and Ultra presets enable the experimental Enhanced Global Reflections setting. The Mac App Store edition uses the game’s original reflection renderer.
 
 </details>
 
 
-## Known issues
+## Ongoing test work for improved non-RT reflections
 
-Screen-space reflections (SSR) currently render incorrectly when ray-traced reflections are turned off.
+The Steam test in v1.8.0 aims to reduce bright speckling on reflective surfaces. It can still shimmer or lag during camera movement, especially at lower frame rates. Turn off **Enhanced Global Reflections** in **Options → Display** to use the game’s original non-RT reflections.
+
+## Frame pacing test
+
+In a combat test on a 165 Hz ultrawide, 77% of frame intervals landed within 1 ms of the 25 ms target at 40 FPS, up from 11% on the previous presentation path. The test used nine enemies, ray-traced reflections, and 1536×648 rendered into 3840×1620, with frame generation off. Each mode had two six-second samples. See the [frame pacing notes](docs/frame-pacing.md) for the setup and results.
 
 <details>
 <summary>Full feature comparison with the stock Mac release</summary>
@@ -50,7 +50,7 @@ Screen-space reflections (SSR) currently render incorrectly when ray-traced refl
 | Reflection noise | Screen-space reflections can look grainy, and switching to ray-traced reflections can still leave visible noise. | The existing MetalFX upscaling checkbox selects V4 where available and defaults to zero stock RT reflection smoothing passes. Temporal reconstruction acts on the whole image. |
 | RT reflection quality | The tested Mac build applies four smoothing passes to ray-traced reflections. The stock menu offers an on/off checkbox. | Choose **No Smoothing / 1× / 2× / 4×** beneath the RT reflections checkbox. All four options keep the same ray count. The game remembers separate choices with MetalFX on and off. |
 | Frame generation | Each gameplay frame on screen comes from the renderer. | **MetalFX Frame Generation** inserts an intermediate frame between rendered frames on supported GPUs. Camera movement can look smoother at the same underlying game frame rate. The mod handles the HUD separately so text and the reticle can stay sharp. |
-| VSync target | The game can fall back to fixed refresh-rate steps. | Pick any whole number from **30 FPS up to the active display’s maximum refresh rate** with VSync on. A 165 Hz display offers caps up to 165 FPS. Select **Remember refresh rate when reconnecting to this display** to restore its cap separately. 40 FPS is useful when 60 is out of reach. In Low Power Mode the arbitrary cap worked in windowed gameplay on both editions. Native fullscreen stayed at 30 FPS on the tested 14-inch MacBook Pro. |
+| VSync target | The game can fall back to fixed refresh-rate steps. | Pick any whole number from **30 FPS up to the active display’s maximum refresh rate** with VSync on. A 165 Hz display offers caps up to 165 FPS. Select **Remember refresh rate when reconnecting to this display** to restore its cap separately. In Low Power Mode the arbitrary cap worked in windowed gameplay on both editions. Native fullscreen stayed at 30 FPS on the tested 14-inch MacBook Pro. |
 | In-game HUD | The stock Display menu has no counter that includes MetalFX-generated frames. | **Enable In-Game HUD** shows displayed FPS, average presentation interval, output resolution, and frame generation status. Active means the display received both generated and rendered frames in order. |
 | Output resolution | You select from the game’s resolution list. | Aspect ratios and output pixel dimensions are calculated from the display containing the game window. Each ratio offers the largest size that fits. Revealing the macOS menu bar does not subtract pixels from that calculation. Options include 4:3, 16:10, 16:9, 21:9, 32:9 and the display’s native ratio. In fullscreen, Native follows the game window to its new display. A specific output size stays selected when it fits. If the screen is smaller, the game fits that size to the panel and restores it on a larger screen. Scaled Retina desktop modes can use a backing surface larger than the panel. The game uses the selected output for its own frames. The Render Resolution slider runs from 25% to 100% of the selected output in quarter-percentage-point steps. Small detents mark 25%, one-third, 50%, two-thirds, 75%, and 100%. At 5120×2160, 50% is 2560×1080. |
 | MacBook fullscreen | The usual fullscreen area ends below the camera. | **Native (Full Height)** also uses the pixels beside the camera. Standard fullscreen remains available. |
@@ -66,9 +66,9 @@ The Steam installer needs Control Ultimate Edition 1.34 on an APFS volume. The D
 
 Double-click **Install.command** in the mounted disk image. Pick Steam or Mac App Store with the arrow keys and press Return. If your copy is elsewhere, choose **Browse for Control**. Highlight any option to see what it does. Esc goes back. The installer shows activity, elapsed time, and the current build or install step while it works.
 
-On Steam, choose **Enable mod**, then use Steam’s **Play** button. On the Mac App Store build (1.371, build 28), choose **Enable mod**. It adds **Control Mac Enhanced Edition** to Applications, or to your personal Applications folder if the system folder is read-only. Open that app in Finder to play. **Play with mod** in the installer works too. **Play original game** opens the signed game normally. **Disable mod** removes the add-on and its Finder launcher. The App Store build uses a temporary resource overlay. Apple's game bundle and checkpoint storage stay in place.
+On Steam, choose **Enable or update mod**, then use Steam’s **Play** button. On the Mac App Store build (1.371, build 28), choose **Enable mod**. It adds **Control Mac Enhanced Edition** to Applications, or to your personal Applications folder if the system folder is read-only. Open that app in Finder to play. **Play with mod** in the installer works too. **Play original game** opens the signed game normally. **Disable mod** removes the add-on and its Finder launcher. The App Store build uses a temporary resource overlay. Apple's game bundle and checkpoint storage stay in place.
 
-To go back to stock, quit Control, reopen the menu and choose **Steam → Disable mod and restore original**. Do this before a Steam update or file verification.
+To go back to stock, quit Control, reopen the menu and choose **Steam → Disable mod**. Do this before a Steam update or file verification.
 
 The release includes mod source, scripts, and compiled mod libraries. All game assets come from your own installation.
 
